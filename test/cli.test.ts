@@ -347,6 +347,9 @@ test('hook: passwords in URLs, curl -u and --password stay out of the audit log 
     ['sshpass -p hunter2 ssh -p 2222 admin@db.example.com', 'sshpass -p [redacted] ssh -p 2222 admin@db.example.com'],
     ['http -a admin:hunter2 https://api.example.com/v1', 'http -a admin:[redacted] https://api.example.com/v1'],
     ['smbclient //files.example.com/share -U admin%hunter2', 'smbclient //files.example.com/share -U admin%[redacted]'],
+    ['http -A bearer -a hunter2 https://api.example.com/v1', 'http -A bearer -a [redacted] https://api.example.com/v1'],
+    ['mariadb-dump -uadmin -phunter2 app', 'mariadb-dump -uadmin -p[redacted] app'],
+    ['net ads join -U admin%hunter2', 'net ads join -U admin%[redacted]'],
   ];
   // The rule sees the command as the agent sent it.
   for (const [command] of commands) assert.equal(decision(cli(['hook', 'claude'], dir, bash(command, dir))), 'deny', command);

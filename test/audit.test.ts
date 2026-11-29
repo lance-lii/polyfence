@@ -54,6 +54,18 @@ const redacted: Array<[string, string]> = [
   ['mysqladmin -uroot -p"s3cret" status', 'mysqladmin -uroot -p[redacted] status'],
   ['docker exec -i db mariadb -uroot -ps3cret app < dump.sql', 'docker exec -i db mariadb -uroot -p[redacted] app < dump.sql'],
   ['/usr/bin/mysql -ps3cret app', '/usr/bin/mysql -p[redacted] app'],
+  // The other MySQL and MariaDB clients, and MySQL Shell, take -ppass the same way.
+  ['mariadb-dump -uroot -ps3cret --all-databases > all.sql', 'mariadb-dump -uroot -p[redacted] --all-databases > all.sql'],
+  ['mariadb-admin -uroot -p"s3cret" ping', 'mariadb-admin -uroot -p[redacted] ping'],
+  ['mariadb-import -uroot -ps3cret --local app users.csv', 'mariadb-import -uroot -p[redacted] --local app users.csv'],
+  ['mariadb-show -uroot -ps3cret app', 'mariadb-show -uroot -p[redacted] app'],
+  ['mariadb-check -uroot -ps3cret --all-databases', 'mariadb-check -uroot -p[redacted] --all-databases'],
+  ['mysqlimport -uroot -ps3cret --local app users.csv', 'mysqlimport -uroot -p[redacted] --local app users.csv'],
+  ['mysqlshow -uroot -ps3cret app', 'mysqlshow -uroot -p[redacted] app'],
+  ['mysqlcheck -uroot -ps3cret --auto-repair app', 'mysqlcheck -uroot -p[redacted] --auto-repair app'],
+  ['mysqlpump -uroot -ps3cret app > app.sql', 'mysqlpump -uroot -p[redacted] app > app.sql'],
+  ['mysqlbinlog -R -h db -uroot -ps3cret binlog.000042', 'mysqlbinlog -R -h db -uroot -p[redacted] binlog.000042'],
+  ["mysqlsh -uroot -p's3cret two' -h db --sql -e 'select 1'", "mysqlsh -uroot -p[redacted] -h db --sql -e 'select 1'"],
   // sshpass's -p, but not the -p of the command it runs.
   ['sshpass -p s3cret ssh -p 2222 deploy@host', 'sshpass -p [redacted] ssh -p 2222 deploy@host'],
   ['sshpass -ps3cret scp -P 2222 f deploy@host:', 'sshpass -p[redacted] scp -P 2222 f deploy@host:'],
@@ -64,12 +76,34 @@ const redacted: Array<[string, string]> = [
   ['https -A digest --auth "alice:two s3cret" api.x', 'https -A digest --auth "alice:[redacted]" api.x'],
   ['xh -aalice:s3cret api.x', 'xh -aalice:[redacted] api.x'],
   ['http -a key_s3cret: api.x', 'http -a [redacted]: api.x'],
+  // With -A bearer, -a holds a token, colon or not, and all of it goes. The last -A counts.
+  ['http -A bearer -a s3cretT0ken https://api.x', 'http -A bearer -a [redacted] https://api.x'],
+  ['http --auth-type=bearer --auth s3cretT0ken api.x', 'http --auth-type=bearer --auth [redacted] api.x'],
+  ['xh --auth-type bearer --auth=s3cretT0ken api.x', 'xh --auth-type bearer --auth=[redacted] api.x'],
+  ['xh -a s3cretT0ken -Abearer api.x', 'xh -a [redacted] -Abearer api.x'],
+  ["https -A 'bearer' -a 'abc:s3cret' api.x", "https -A 'bearer' -a '[redacted]' api.x"],
+  ['http -A basic -A bearer -a "s3cretT0ken" api.x', 'http -A basic -A bearer -a "[redacted]" api.x'],
+  ['http -a alice:s3cret a.x; xh -A=bearer -a s3cretT0ken b.x', 'http -a alice:[redacted] a.x; xh -A=bearer -a [redacted] b.x'],
+  // A token of letters only is not taken for an auth type.
+  ['xh -A bearer -a abcdefTOKEN api.x', 'xh -A bearer -a [redacted] api.x'],
   // smbclient: what follows the %.
   ['smbclient //files/share -U alice%s3cret -c ls', 'smbclient //files/share -U alice%[redacted] -c ls'],
   ['smbclient //files/share -Ualice%s3cret', 'smbclient //files/share -Ualice%[redacted]'],
   ["smbclient -U 'CORP\\alice%two s3cret' //files/share", "smbclient -U 'CORP\\alice%[redacted]' //files/share"],
   ['smbclient --user=alice%s3cret //files/share', 'smbclient --user=alice%[redacted] //files/share'],
   ['smbclient --user alice%s3cret //files/share', 'smbclient --user alice%[redacted] //files/share'],
+  // The other Samba clients, and net with its rpc, ads or rap method, take -U user%pass the same way.
+  ['rpcclient -U alice%s3cret -c enumdomusers dc1', 'rpcclient -U alice%[redacted] -c enumdomusers dc1'],
+  ["rpcclient -U 'CORP\\alice%two s3cret' dc1", "rpcclient -U 'CORP\\alice%[redacted]' dc1"],
+  ['smbcacls //files/share dir/report.txt -U alice%s3cret', 'smbcacls //files/share dir/report.txt -U alice%[redacted]'],
+  ['smbcacls --user=CORP/alice%s3cret //files/share f.txt', 'smbcacls --user=CORP/alice%[redacted] //files/share f.txt'],
+  ['smbget -U alice%s3cret smb://files/share/report.pdf', 'smbget -U alice%[redacted] smb://files/share/report.pdf'],
+  ['smbget -R --user alice%s3cret smb://files/share/dir', 'smbget -R --user alice%[redacted] smb://files/share/dir'],
+  ['smbtree -Ualice%s3cret', 'smbtree -Ualice%[redacted]'],
+  ['smbcquotas //files/share -u bob -U alice%s3cret -L', 'smbcquotas //files/share -u bob -U alice%[redacted] -L'],
+  ['net rpc user list -S dc1 -U admin%s3cret', 'net rpc user list -S dc1 -U admin%[redacted]'],
+  ['sudo net ads join -U administrator%s3cret', 'sudo net ads join -U administrator%[redacted]'],
+  ['net rap share -S files --user=admin%s3cret', 'net rap share -S files --user=admin%[redacted]'],
   ["bash -c 'sshpass -p s3cret ssh host; mysql -ps3cret app'", "bash -c 'sshpass -p [redacted] ssh host; mysql -p[redacted] app'"],
 ];
 
@@ -115,6 +149,21 @@ const untouched = [
   'smbclient -L //files -U alice',
   'smbclient -L //files -U alice%',
   'sort -u names.txt',
+  // -a is user[:pass] unless the last -A of the same command is bearer; -A is something else to wget.
+  'http -A bearer -A basic -a alice api.x',
+  'http -A digest -a alice api.x',
+  'xh -A bearer a.x && http -a alice b.x',
+  'wget -r -A bearer -a wget.log https://x/',
+  // -p followed by a space asks for the password; `mysqlsh.yml` is not mysqlsh.
+  'mysqlsh -uroot -p -h db --sql',
+  'mariadb-dump -u root -p app > app.sql',
+  'mysqlbinlog -R -h db -u root -p binlog.000042',
+  'docker compose -f mysqlsh.yml -pproj up',
+  // No password after -U, -U% (no user), smbget's -u (--update) and smbcquotas' -u (whose quota).
+  'rpcclient -U% -c srvinfo files',
+  'smbcquotas //files/share -U alice -u bob',
+  'smbget -u -R smb://files/share/My%20Docs',
+  'net rpc share -S files -U alice',
   // Publishable keys are public, and these are not keys.
   'echo pk_test_4eC39HqLyjWDarjtT1zdp7dc',
   'pytest tests/test_sk_test_helpers.py -k sk_test_short',

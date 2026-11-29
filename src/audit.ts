@@ -42,11 +42,15 @@ const REDACTIONS: Array<[RegExp, string]> = [
 const CURL_CREDENTIALS = /(\s(?:-[A-Za-z]*[uU]\s*|--(?:proxy-)?user(?:=|\s+)))("[^"]*"|'[^']*'|[^\s'"]+)/g;
 /** httpie's and xh's `-a user:pass`, `-auser:pass` and `--auth[=]user:pass`. `-A` is the auth type. */
 const HTTPIE_CREDENTIALS = /(\s(?:-a\s*|--auth(?:=|\s+)))("[^"]*"|'[^']*'|[^\s'"]+)/g;
+/** httpie's and xh's `-A type`, `-Atype`, `-A=type` and `--auth-type[=]type`. The last one counts. */
+const HTTPIE_AUTH_TYPE = /\s(?:-A(?:=|\s*)|--auth-type(?:=|\s+))(["']?)([A-Za-z]+)\1(?!\S)/g;
+/** With `-A bearer`, `-a`/`--auth` holds a token, not `user:pass`, and all of it is the secret. */
+const bearer = (command: string) => [...command.matchAll(HTTPIE_AUTH_TYPE)].at(-1)?.[2].toLowerCase() === 'bearer';
 /** The MySQL clients' `-ppass`. With a space, `-p db` asks for the password and names a database. */
 const MYSQL_PASSWORD = /(\s-p)("[^"]*"|'[^']*'|[^\s'"]+)/g;
 /** sshpass's `-p pass` or `-ppass` among its own options, not in the command it runs (`ssh -p 2222`). */
 const SSHPASS_PASSWORD = /^(\S+(?:\s+-(?:[fdP]\s*(?:"[^"]*"|'[^']*'|[^\s'"]+)|[ehvV]\S*))*\s+-p\s*)("[^"]*"|'[^']*'|[^\s'"]+)/;
-/** smbclient's `-U user%pass`, `-Uuser%pass` and `--user[=]user%pass`. */
+/** The Samba clients' (smbclient, rpcclient, net, ...) `-U user%pass`, `-Uuser%pass` and `--user[=]user%pass`. */
 const SMB_CREDENTIALS = /(\s(?:-U\s*|--user(?:=|\s+)))("[^"]*"|'[^']*'|[^\s'"]+)/g;
 
 /** Keeps the flag, any quotes, and what comes before `sep`; `[redacted]` replaces what comes after. */
@@ -63,6 +67,12 @@ function secretAfter(sep: string) {
   };
 }
 
+/** Keeps the flag and any quotes; `[redacted]` replaces all of the value. */
+function secretValue(_all: string, flag: string, value: string): string {
+  const quote = value[0] === '"' || value[0] === "'" ? value[0] : '';
+  return `${flag}${quote}[redacted]${quote}`;
+}
+
 /** From the command's name to the end of its command, across quotes and `\` line continuations. */
 const REST = String.raw`(?:"[^"]*"|'[^']*'|\\(?:\r\n|[\s\S])|[^|;&\n])*`;
 /** A program's name as a whole word (`/usr/bin/mysql`, `mysql.exe`, not `mysql:8` or `http://`), with arguments. */
@@ -74,10 +84,12 @@ const program = (names: string) => new RegExp(String.raw`(?<![\w.:-])(?:${names}
  */
 const PROGRAM_REDACTIONS: Array<[RegExp, (command: string) => string]> = [
   [new RegExp(String.raw`\bcurl\b${REST}`, 'gi'), (command) => command.replace(CURL_CREDENTIALS, secretAfter(':'))],
-  [program('https?|xh'), (command) => command.replace(HTTPIE_CREDENTIALS, secretAfter(':'))],
-  [program('mysql|mysqldump|mysqladmin|mariadb'), (command) => command.replace(MYSQL_PASSWORD, '$1[redacted]')],
+  [program('https?|xh'), (command) => command.replace(HTTPIE_CREDENTIALS, bearer(command) ? secretValue : secretAfter(':'))],
+  [program('mysql(?:dump|admin|import|show|check|pump|binlog|sh)?|mariadb(?:-(?:dump|admin|import|show|check))?'), (command) => command.replace(MYSQL_PASSWORD, '$1[redacted]')],
   [program('sshpass'), (command) => command.replace(SSHPASS_PASSWORD, '$1[redacted]')],
-  [program('smbclient'), (command) => command.replace(SMB_CREDENTIALS, secretAfter('%'))],
+  [program('smbclient|rpcclient|smbcacls|smbcquotas|smbtree|smbget'), (command) => command.replace(SMB_CREDENTIALS, secretAfter('%'))],
+  // Samba's `net` with its method first, as its synopsis has it: `net ads join -U admin%pass`.
+  [program(String.raw`net\s+(?:rpc|ads|rap)`), (command) => command.replace(SMB_CREDENTIALS, secretAfter('%'))],
 ];
 
 /** Commands often carry credentials (`curl -H "Authorization: ..."`); keep them out of the log. */

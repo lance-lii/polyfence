@@ -37,7 +37,11 @@ test('defaults', () => {
 
 const bad: Array<[string, unknown, RegExp]> = [
   ['unknown preset', { extends: ['nope'] }, /unknown preset "nope"/],
-  ['unknown match key', { rules: [{ match: { comand: 'x' } }] }, /unknown key "comand"/],
+  ['unknown match key', { rules: [{ match: { comand: 'x' } }] }, /^rules\[0\]\.match: unknown key "comand": did you mean "command"\? \(expected one of tool, rawTool, agent, command, commandLine, script, path, readPath, writePath, url, outsideWorkspace\)$/],
+  // Inside match: the same hint as for rule and test keys, which a match key used to go without.
+  ['match key in the wrong case', { rules: [{ id: 'a', match: { command: 'x' } }, { id: 'b', match: { readpath: '.env' } }] }, /^rules\[1\]\.match: unknown key "readpath": did you mean "readPath"\? \(expected one of tool, /],
+  ['plural match key', { rules: [{ match: { tool: 'read', paths: ['.env'] } }] }, /^rules\[0\]\.match: unknown key "paths": did you mean "path"\?/],
+  ['rule key inside match', { rules: [{ match: { command: 'x', decision: 'ask' } }] }, /^rules\[0\]\.match: unknown key "decision" \(expected one of tool, rawTool, agent, command, commandLine, script, path, readPath, writePath, url, outsideWorkspace\)$/],
   ['empty match', { rules: [{ match: {} }] }, /match is empty/],
   ['bad decision', { rules: [{ match: { command: 'x' }, decision: 'block' }] }, /decision must be one of/],
   ['bad regex', { rules: [{ match: { command: '/(/' } }] }, /bad regex/],
