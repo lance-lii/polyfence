@@ -351,19 +351,22 @@ async function cmdHook(args: Args): Promise<void> {
 const HELP = `${c.bold('polyfence')} ${c.dim(VERSION)} — one guardrail policy for every AI coding agent
 
 ${c.bold('Usage')}
-  polyfence init [--preset recommended|strict]     create polyfence.yaml
-  polyfence install [agents...] [--scope project|user] [--command <cmd>] [--dry-run]
-  polyfence uninstall [agents...] [--scope project|user]
-  polyfence check [--explain] -- <shell command>   evaluate a command
+  polyfence init [--preset recommended|strict] [--force]   create polyfence.yaml
+  polyfence install [agents...] [--scope project|user] [--command <cmd>] [--policy <file>] [--dry-run]
+  polyfence uninstall [agents...] [--scope project|user] [--policy <file>] [--dry-run]
+  polyfence check [--explain|-v] -- <shell command>   evaluate a command (exit 2 on deny)
   polyfence check --tool read|write|edit --path <file>
   polyfence check --tool fetch --url <url>
-  polyfence test                                   run the tests in polyfence.yaml
-  polyfence trust [--revoke]                       let this project's policy use \`allow\`
-  polyfence compile codex|gemini [--out file]      print native static rules
-  polyfence log [-n 20] [--deny] [--json]          show the audit log
+                  [--json] [--cwd <dir>] [--agent <agent>] [--policy <file>]   with any check
+  polyfence test [--policy <file>]                 run the tests in polyfence.yaml
+  polyfence trust [--revoke] [--policy <file>]     let this project's policy use \`allow\`
+  polyfence compile codex|gemini [--out file] [--policy <file>]   print native static rules
+  polyfence log [-n 20] [--deny] [--outcome deny|ask|allow|defer] [--json] [--policy <file>]   show the audit log
   polyfence doctor                                 show what is wired up where
   polyfence presets [name]                         list built-in rules
   polyfence hook [agent]                           (called by agents) read a hook payload on stdin
+  polyfence --help, -h                             show this help
+  polyfence --version, -V                          print the version
 
 ${c.bold('Agents')}  claude, codex, gemini, antigravity (default: all)
 `;

@@ -117,3 +117,26 @@ test('install refuses a "hooks" value that is not an object', () => {
     }
   }
 });
+
+test('install refuses an event value that is not an array, and uninstall leaves the file alone', () => {
+  for (const agent of ['claude', 'codex', 'gemini'] as const) {
+    const event = agent === 'gemini' ? 'BeforeTool' : 'PreToolUse';
+    // A single entry written without its list is the likely mistake.
+    for (const value of [{ matcher: 'Bash', hooks: [{ type: 'command', command: './lint.sh' }] }, {}, 'oops', 3, true]) {
+      const root = tmp();
+      const file = agentFiles(agent, 'project', root).hooks;
+      const text = JSON.stringify({ hooks: { [event]: value } });
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, text);
+      const label = `${agent} ${text}`;
+      const opts = { scope: 'project' as const, root, command: 'polyfence hook', dryRun: false, policy: builtinPolicy(root) };
+      assert.throws(() => install(agent, opts), new RegExp(`"hooks\\.${event}" value that is not an array; refusing to overwrite it`), label);
+      assert.equal(fs.readFileSync(file, 'utf8'), text, label);
+      assert.ok(!isInstalled(agent, 'project', root), label);
+
+      const removed = uninstall(agent, { scope: 'project', root, dryRun: false });
+      assert.equal(removed[0].action, 'unchanged', label);
+      assert.equal(fs.readFileSync(file, 'utf8'), text, label);
+    }
+  }
+});

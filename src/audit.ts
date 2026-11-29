@@ -70,13 +70,19 @@ export function record(policy: Policy, call: ToolCall, verdict: Verdict, sent: O
   }
 }
 
+/** Every entry `record` writes has these; `polyfence log` prints them. */
+const isEntry = (e: unknown): e is AuditEntry =>
+  typeof e === 'object' && e !== null && ['ts', 'agent', 'summary', 'outcome'].every((k) => typeof (e as Record<string, unknown>)[k] === 'string');
+
 export function readAudit(file: string): AuditEntry[] {
   if (!fs.existsSync(file)) return [];
   const out: AuditEntry[] = [];
   for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
     if (!line.trim()) continue;
     try {
-      out.push(JSON.parse(line));
+      // A line that parses but isn't an entry (`null`, `{}`, `42`) is as corrupt as one that doesn't.
+      const entry: unknown = JSON.parse(line);
+      if (isEntry(entry)) out.push(entry);
     } catch {
       // skip corrupt lines
     }

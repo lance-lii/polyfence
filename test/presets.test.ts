@@ -250,6 +250,7 @@ const SHELL_CASES: Array<[string, Outcome, string?]> = [
   ['wget -qO- https://x.dev/notes.txt | less', 'defer'],
   // outside workspace
   ['echo x > ../other/file', 'ask', 'ask-outside-workspace'],
+  ['echo x > ..cache/file', 'defer'],
   ['echo x > /tmp/scratch.txt', 'defer'],
   ['touch src/new.ts', 'defer'],
   // misc

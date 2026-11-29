@@ -36,3 +36,7 @@ Hardening before the first release:
 - Loaded and layered policies are cached within a process and refreshed as soon as a policy file or `trusted.json` changes.
 - `polyfence log -n 0` prints nothing, and an `-n` that isn't a non-negative integer is an error instead of printing the whole log.
 - `install` and `uninstall` remove only polyfence's hooks from a hook entry, so your own hooks in the same entry are kept. `install` refuses a settings file whose `hooks` value isn't an object instead of rewriting it.
+- `install` also refuses a settings file whose `PreToolUse` or `BeforeTool` value isn't a list, instead of replacing it and losing what was there. `uninstall` leaves such a file as it is.
+- `polyfence --help` lists every flag the commands accept, including `--policy`, `init --force`, `uninstall --dry-run`, `check --json`/`--cwd`/`--agent`/`-v`, `log --outcome`, `-h` and `-V`.
+- A file or directory whose name starts with two dots, such as `..data`, counts as inside the workspace: `outsideWorkspace` no longer flags writes to it, and relative path patterns can match it.
+- `polyfence log` skips a line that is valid JSON but not an audit entry, such as `null` or `{}`, instead of crashing.
