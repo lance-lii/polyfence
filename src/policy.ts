@@ -248,6 +248,7 @@ export function builtinPolicy(root: string, preset = 'recommended'): Policy {
 }
 
 const TOP_KEYS = ['version', 'extends', 'disable', 'default', 'askFallback', 'audit', 'onError', 'rules', 'tests'];
+const RULE_KEYS = ['id', 'decision', 'reason', 'match'];
 const DECISIONS = ['allow', 'ask', 'deny'];
 const OUTCOMES = [...DECISIONS, 'defer'];
 const MATCH_KEYS = ['tool', 'rawTool', 'agent', 'command', 'commandLine', 'script', 'path', 'readPath', 'writePath', 'url', 'outsideWorkspace'];
@@ -262,6 +263,23 @@ function distance(a: string, b: string): number {
     row = next;
   }
   return row[b.length];
+}
+
+/**
+ * A misspelt key (`rule:`, `decison:`) would otherwise drop what it holds without a word. The
+ * hint names the closest valid key within two edits, ignoring case.
+ */
+function rejectUnknownKeys(raw: Record<string, unknown>, keys: readonly string[], label: string, file?: string): void {
+  for (const key of Object.keys(raw)) {
+    if (keys.includes(key)) continue;
+    let near: string | undefined;
+    let best = 3;
+    for (const k of keys) {
+      const d = distance(key.toLowerCase(), k.toLowerCase());
+      if (d < best) [near, best] = [k, d];
+    }
+    throw new PolicyError(`${label} "${key}"${near ? `: did you mean "${near}"?` : ''} (expected one of ${keys.join(', ')})`, file);
+  }
 }
 
 function isObj(v: unknown): v is Record<string, unknown> {
@@ -329,6 +347,7 @@ function parseMatch(raw: unknown, where: string, file?: string): MatchSpec {
 function parseRule(raw: unknown, index: number, file?: string): Rule {
   const where = `rules[${index}]`;
   if (!isObj(raw)) throw new PolicyError(`${where} must be a mapping`, file);
+  rejectUnknownKeys(raw, RULE_KEYS, `${where}: unknown key`, file);
   const id = raw.id === undefined ? `rule-${index + 1}` : raw.id;
   if (typeof id !== 'string' || !/^[A-Za-z0-9_.:-]+$/.test(id)) {
     throw new PolicyError(`${where}.id must be letters, digits, dashes, dots, colons or underscores`, file);
@@ -339,10 +358,12 @@ function parseRule(raw: unknown, index: number, file?: string): Rule {
 }
 
 const TEST_KINDS = ['shell', 'read', 'write', 'edit', 'fetch'] as const;
+const TEST_KEYS = ['name', ...TEST_KINDS, 'agent', 'expect', 'rule'];
 
 function parseTest(raw: unknown, index: number, file?: string): PolicyTest {
   const where = `tests[${index}]`;
   if (!isObj(raw)) throw new PolicyError(`${where} must be a mapping`, file);
+  rejectUnknownKeys(raw, TEST_KEYS, `${where}: unknown key`, file);
   const kinds = TEST_KINDS.filter((k) => raw[k] !== undefined);
   if (kinds.length !== 1) throw new PolicyError(`${where} needs exactly one of: ${TEST_KINDS.join(', ')}`, file);
   if (typeof raw[kinds[0]] !== 'string') throw new PolicyError(`${where}.${kinds[0]} must be a string`, file);
@@ -361,17 +382,7 @@ export function buildPolicy(data: unknown, opts: { source?: string; root?: strin
   const file = opts.source;
   if (!isObj(data)) throw new PolicyError('policy must be a YAML mapping', file);
   if (data.version !== undefined && data.version !== 1) throw new PolicyError('only version: 1 is supported', file);
-  // A misspelt key (`rule:`, `defualt:`) would otherwise drop what it holds without a word.
-  for (const key of Object.keys(data)) {
-    if (TOP_KEYS.includes(key)) continue;
-    let near: string | undefined;
-    let best = 3;
-    for (const k of TOP_KEYS) {
-      const d = distance(key.toLowerCase(), k.toLowerCase());
-      if (d < best) [near, best] = [k, d];
-    }
-    throw new PolicyError(`unknown top-level key "${key}"${near ? `: did you mean "${near}"?` : ''} (expected one of ${TOP_KEYS.join(', ')})`, file);
-  }
+  rejectUnknownKeys(data, TOP_KEYS, 'unknown top-level key', file);
 
   const presets = strList(data.extends, 'extends', file) ?? [];
   for (const p of presets) {

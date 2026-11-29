@@ -6600,7 +6600,7 @@ function loadPolicy(file) {
 function builtinPolicy(root, preset = "recommended") {
   return buildPolicy({ extends: [preset] }, { root });
 }
-var TOP_KEYS = ["version", "extends", "disable", "default", "askFallback", "audit", "onError", "rules", "tests"], DECISIONS = ["allow", "ask", "deny"], OUTCOMES = [...DECISIONS, "defer"], MATCH_KEYS = ["tool", "rawTool", "agent", "command", "commandLine", "script", "path", "readPath", "writePath", "url", "outsideWorkspace"], PATH_KEYS = ["path", "readPath", "writePath"];
+var TOP_KEYS = ["version", "extends", "disable", "default", "askFallback", "audit", "onError", "rules", "tests"], RULE_KEYS = ["id", "decision", "reason", "match"], DECISIONS = ["allow", "ask", "deny"], OUTCOMES = [...DECISIONS, "defer"], MATCH_KEYS = ["tool", "rawTool", "agent", "command", "commandLine", "script", "path", "readPath", "writePath", "url", "outsideWorkspace"], PATH_KEYS = ["path", "readPath", "writePath"];
 function distance(a, b) {
   let row = Array.from({ length: b.length + 1 }, (_, j) => j);
   for (let i = 1; i <= a.length; i++) {
@@ -6609,6 +6609,17 @@ function distance(a, b) {
     row = next;
   }
   return row[b.length];
+}
+function rejectUnknownKeys(raw, keys, label2, file) {
+  for (let key of Object.keys(raw)) {
+    if (keys.includes(key)) continue;
+    let near, best = 3;
+    for (let k of keys) {
+      let d = distance(key.toLowerCase(), k.toLowerCase());
+      d < best && ([near, best] = [k, d]);
+    }
+    throw new PolicyError(`${label2} "${key}"${near ? `: did you mean "${near}"?` : ""} (expected one of ${keys.join(", ")})`, file);
+  }
 }
 function isObj(v) {
   return typeof v == "object" && v !== null && !Array.isArray(v);
@@ -6664,6 +6675,7 @@ function parseMatch(raw, where, file) {
 function parseRule(raw, index, file) {
   let where = `rules[${index}]`;
   if (!isObj(raw)) throw new PolicyError(`${where} must be a mapping`, file);
+  rejectUnknownKeys(raw, RULE_KEYS, `${where}: unknown key`, file);
   let id = raw.id === void 0 ? `rule-${index + 1}` : raw.id;
   if (typeof id != "string" || !/^[A-Za-z0-9_.:-]+$/.test(id))
     throw new PolicyError(`${where}.id must be letters, digits, dashes, dots, colons or underscores`, file);
@@ -6671,10 +6683,11 @@ function parseRule(raw, index, file) {
   if (raw.reason !== void 0 && typeof raw.reason != "string") throw new PolicyError(`${where}.reason must be a string`, file);
   return { id, decision, reason: raw.reason, match: parseMatch(raw.match, where, file) };
 }
-var TEST_KINDS = ["shell", "read", "write", "edit", "fetch"];
+var TEST_KINDS = ["shell", "read", "write", "edit", "fetch"], TEST_KEYS = ["name", ...TEST_KINDS, "agent", "expect", "rule"];
 function parseTest(raw, index, file) {
   let where = `tests[${index}]`;
   if (!isObj(raw)) throw new PolicyError(`${where} must be a mapping`, file);
+  rejectUnknownKeys(raw, TEST_KEYS, `${where}: unknown key`, file);
   let kinds = TEST_KINDS.filter((k) => raw[k] !== void 0);
   if (kinds.length !== 1) throw new PolicyError(`${where} needs exactly one of: ${TEST_KINDS.join(", ")}`, file);
   if (typeof raw[kinds[0]] != "string") throw new PolicyError(`${where}.${kinds[0]} must be a string`, file);
@@ -6689,15 +6702,7 @@ function buildPolicy(data, opts) {
   let file = opts.source;
   if (!isObj(data)) throw new PolicyError("policy must be a YAML mapping", file);
   if (data.version !== void 0 && data.version !== 1) throw new PolicyError("only version: 1 is supported", file);
-  for (let key of Object.keys(data)) {
-    if (TOP_KEYS.includes(key)) continue;
-    let near, best = 3;
-    for (let k of TOP_KEYS) {
-      let d = distance(key.toLowerCase(), k.toLowerCase());
-      d < best && ([near, best] = [k, d]);
-    }
-    throw new PolicyError(`unknown top-level key "${key}"${near ? `: did you mean "${near}"?` : ""} (expected one of ${TOP_KEYS.join(", ")})`, file);
-  }
+  rejectUnknownKeys(data, TOP_KEYS, "unknown top-level key", file);
   let presets = strList(data.extends, "extends", file) ?? [];
   for (let p of presets)
     if (!PRESETS[p]) throw new PolicyError(`unknown preset "${p}" (available: ${Object.keys(PRESETS).join(", ")})`, file);
@@ -6734,20 +6739,28 @@ function buildPolicy(data, opts) {
 var MAX_BYTES = 5 * 1024 * 1024, REDACTIONS = [
   [/(authorization:\s*(?:bearer|basic|token)\s+)[^\s'"]+/gi, "$1[redacted]"],
   [/((?:api[_-]?key|access[_-]?key|token|secret|password|passwd|pwd)["']?\s*[=:]\s*["']?)[^\s'"&]+/gi, "$1[redacted]"],
-  [/\b(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|xox[abprs]-[A-Za-z0-9-]{10,})\b/g, "[redacted]"],
+  [/\b(?:sk-[A-Za-z0-9_-]{20,}|[rs]k_(?:test|live)_[A-Za-z0-9]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|xox[abprs]-[A-Za-z0-9-]{10,})\b/g, "[redacted]"],
   // The password in a URL, keeping the user: `https://user:pass@host`. The last `@` before the path ends it.
   [/(\b[a-z][a-z0-9+.-]{0,31}:\/\/[^\s/?#:'"]*:)[^\s/?#'"]+@/gi, "$1[redacted]@"],
   // `--password pass`, `--db-password "a b"`, Go-style `-password pass`; not `--password-stdin` or a flag after it.
   [/(\s--?(?:[a-z0-9]+[-_])*pass(?:word|wd)(?:=|\s+))(?!-)(?:"[^"]*"|'[^']*'|[^\s'"]+)/gi, "$1[redacted]"]
-], CURL_CREDENTIALS = /(\s(?:-[A-Za-z]*[uU]\s*|--(?:proxy-)?user(?:=|\s+)))("[^"]*"|'[^']*'|[^\s'"]+)/g;
-function redactCurl(command) {
-  return command.replace(CURL_CREDENTIALS, (all, flag2, value) => {
-    let quote = value[0] === '"' || value[0] === "'" ? value[0] : "", credentials = quote ? value.slice(1, -1) : value, colon = credentials.indexOf(":");
-    return colon === -1 || colon === credentials.length - 1 ? all : `${flag2}${quote}${credentials.slice(0, colon)}:[redacted]${quote}`;
-  });
+], CURL_CREDENTIALS = /(\s(?:-[A-Za-z]*[uU]\s*|--(?:proxy-)?user(?:=|\s+)))("[^"]*"|'[^']*'|[^\s'"]+)/g, HTTPIE_CREDENTIALS = /(\s(?:-a\s*|--auth(?:=|\s+)))("[^"]*"|'[^']*'|[^\s'"]+)/g, MYSQL_PASSWORD = /(\s-p)("[^"]*"|'[^']*'|[^\s'"]+)/g, SSHPASS_PASSWORD = /^(\S+(?:\s+-(?:[fdP]\s*(?:"[^"]*"|'[^']*'|[^\s'"]+)|[ehvV]\S*))*\s+-p\s*)("[^"]*"|'[^']*'|[^\s'"]+)/, SMB_CREDENTIALS = /(\s(?:-U\s*|--user(?:=|\s+)))("[^"]*"|'[^']*'|[^\s'"]+)/g;
+function secretAfter(sep) {
+  return (all, flag2, value) => {
+    let quote = value[0] === '"' || value[0] === "'" ? value[0] : "", credentials = quote ? value.slice(1, -1) : value, at = credentials.indexOf(sep);
+    return at === -1 || credentials === sep ? all : at === credentials.length - 1 ? sep === ":" ? `${flag2}${quote}[redacted]:${quote}` : all : `${flag2}${quote}${credentials.slice(0, at)}${sep}[redacted]${quote}`;
+  };
 }
+var REST = String.raw`(?:"[^"]*"|'[^']*'|\\(?:\r\n|[\s\S])|[^|;&\n])*`, program = (names) => new RegExp(String.raw`(?<![\w.:-])(?:${names})(?:\.exe)?(?=\s)${REST}`, "gi"), PROGRAM_REDACTIONS = [
+  [new RegExp(String.raw`\bcurl\b${REST}`, "gi"), (command) => command.replace(CURL_CREDENTIALS, secretAfter(":"))],
+  [program("https?|xh"), (command) => command.replace(HTTPIE_CREDENTIALS, secretAfter(":"))],
+  [program("mysql|mysqldump|mysqladmin|mariadb"), (command) => command.replace(MYSQL_PASSWORD, "$1[redacted]")],
+  [program("sshpass"), (command) => command.replace(SSHPASS_PASSWORD, "$1[redacted]")],
+  [program("smbclient"), (command) => command.replace(SMB_CREDENTIALS, secretAfter("%"))]
+];
 function redact(text) {
-  return REDACTIONS.reduce((t, [re, to]) => t.replace(re, to), text).replace(/\bcurl\b(?:"[^"]*"|'[^']*'|\\(?:\r\n|[\s\S])|[^|;&\n])*/gi, redactCurl);
+  let out = REDACTIONS.reduce((t, [re, to]) => t.replace(re, to), text);
+  return PROGRAM_REDACTIONS.reduce((t, [re, inCommand]) => t.replace(re, inCommand), out);
 }
 function auditFile(policy) {
   return !policy.source || import_node_path4.default.dirname(policy.source) === userConfigDir() ? import_node_path4.default.join(userConfigDir(), "audit.jsonl") : import_node_path4.default.join(import_node_path4.default.dirname(policy.source), ".polyfence", "audit.jsonl");

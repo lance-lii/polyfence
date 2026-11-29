@@ -320,12 +320,33 @@ test('a misspelt top-level policy key is an error, not a policy without what it 
   assert.equal(decision(cli(['hook', 'claude'], dir, bash('git status', dir))), 'deny');
 });
 
+test('a misspelt key inside a rule or a test is an error, not a silent default', () => {
+  // `decison: ask` used to give a deny rule, and the test passed with it.
+  const rule = project('rules:\n  - id: ask-deploy\n    match: { command: "make deploy *" }\n    decison: ask\ntests:\n  - shell: make deploy\n    expect: deny\n');
+  for (const args of [['test'], ['check', '--', 'make', 'deploy']]) {
+    const r = cli(args, rule);
+    assert.deepEqual([r.code, r.out], [1, ''], args.join(' '));
+    assert.match(r.err, /polyfence\.yaml: rules\[0\]: unknown key "decison": did you mean "decision"\? \(expected one of id, decision, reason, match\)\n$/);
+  }
+  assert.equal(decision(cli(['hook', 'claude'], rule, bash('git status', rule))), 'deny');
+  // `tool:` in a test was dropped, so the test ran as a plain read.
+  const withTool = project('extends: [recommended]\ntests:\n  - tool: edit\n    read: .env\n    expect: deny\n');
+  const r = cli(['test'], withTool);
+  assert.deepEqual([r.code, r.out], [1, '']);
+  assert.match(r.err, /polyfence\.yaml: tests\[0\]: unknown key "tool" \(expected one of name, shell, read, write, edit, fetch, agent, expect, rule\)\n$/);
+});
+
 test('hook: passwords in URLs, curl -u and --password stay out of the audit log but not out of the policy', () => {
   const dir = project('extends: [recommended]\naudit: all\nrules:\n  - id: no-known-password\n    match: { commandLine: "hunter2" }\n    decision: deny\n');
   const commands = [
     ['curl -fsS -u admin:hunter2 https://api.example.com/v1', 'curl -fsS -u admin:[redacted] https://api.example.com/v1'],
     ['git clone https://admin:hunter2@git.example.com/repo.git', 'git clone https://admin:[redacted]@git.example.com/repo.git'],
     ['docker login --password hunter2 -u admin registry.example.com', 'docker login --password [redacted] -u admin registry.example.com'],
+    ['curl -u hunter2: https://api.example.com/v1', 'curl -u [redacted]: https://api.example.com/v1'],
+    ['mysql -uadmin -phunter2 app', 'mysql -uadmin -p[redacted] app'],
+    ['sshpass -p hunter2 ssh -p 2222 admin@db.example.com', 'sshpass -p [redacted] ssh -p 2222 admin@db.example.com'],
+    ['http -a admin:hunter2 https://api.example.com/v1', 'http -a admin:[redacted] https://api.example.com/v1'],
+    ['smbclient //files.example.com/share -U admin%hunter2', 'smbclient //files.example.com/share -U admin%[redacted]'],
   ];
   // The rule sees the command as the agent sent it.
   for (const [command] of commands) assert.equal(decision(cli(['hook', 'claude'], dir, bash(command, dir))), 'deny', command);
