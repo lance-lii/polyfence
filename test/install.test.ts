@@ -76,3 +76,44 @@ test('dry run writes nothing; invalid JSON is never overwritten', () => {
   assert.throws(() => install('claude', { scope: 'project', root, command: 'polyfence hook', dryRun: false, policy }), /refusing to overwrite/);
   assert.equal(fs.readFileSync(settings, 'utf8'), '{ "oops": ');
 });
+
+test('install and uninstall keep hooks that share an entry with polyfence', () => {
+  for (const agent of ['claude', 'codex', 'gemini'] as const) {
+    const root = tmp();
+    const file = agentFiles(agent, 'project', root).hooks;
+    const event = agent === 'gemini' ? 'BeforeTool' : 'PreToolUse';
+    const lint = { type: 'command', command: './lint.sh' };
+    const shared = { matcher: 'Bash', hooks: [lint, { type: 'command', command: `polyfence hook ${agent}` }] };
+    const onlyOurs = { matcher: '*', hooks: [{ type: 'command', command: `npx --no polyfence hook ${agent}` }] };
+    const original = JSON.stringify({ hooks: { [event]: [shared, onlyOurs] } });
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+
+    fs.writeFileSync(file, original);
+    const opts = { scope: 'project' as const, root, command: 'polyfence hook', dryRun: false, policy: builtinPolicy(root) };
+    install(agent, opts);
+    const list = read(file).hooks[event];
+    assert.deepEqual(list[0], { matcher: 'Bash', hooks: [lint] }, agent);
+    assert.equal(list.length, 2, agent);
+    assert.equal(list[1].hooks[0].command, `polyfence hook ${agent}`, agent);
+    assert.equal(install(agent, opts)[0].action, 'unchanged', agent);
+
+    fs.writeFileSync(file, original);
+    uninstall(agent, { scope: 'project', root, dryRun: false });
+    assert.deepEqual(read(file).hooks, { [event]: [{ matcher: 'Bash', hooks: [lint] }] }, agent);
+  }
+});
+
+test('install refuses a "hooks" value that is not an object', () => {
+  for (const agent of ['claude', 'codex', 'gemini'] as const) {
+    for (const hooks of [[], 'oops', 3, true]) {
+      const root = tmp();
+      const file = agentFiles(agent, 'project', root).hooks;
+      const text = JSON.stringify({ hooks });
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, text);
+      const label = `${agent} ${text}`;
+      assert.throws(() => install(agent, { scope: 'project', root, command: 'polyfence hook', dryRun: false, policy: builtinPolicy(root) }), /"hooks" value that is not an object/, label);
+      assert.equal(fs.readFileSync(file, 'utf8'), text, label);
+    }
+  }
+});

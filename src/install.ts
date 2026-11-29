@@ -54,7 +54,17 @@ function readJson(file: string): Json {
   }
 }
 
-const isOurs = (entry: Json) => Array.isArray(entry?.hooks) && entry.hooks.some((h: Json) => MARKER.test(String(h?.command ?? '')));
+const isOurHook = (hook: Json) => MARKER.test(String(hook?.command ?? ''));
+const isOurs = (entry: Json) => Array.isArray(entry?.hooks) && entry.hooks.some(isOurHook);
+
+/** `list` without polyfence's hooks. Hooks sharing an entry with ours stay; an entry left empty is dropped. */
+function withoutOurs(list: Json[]): Json[] {
+  return list.flatMap((entry) => {
+    if (!isOurs(entry)) return [entry];
+    const hooks = entry.hooks.filter((h: Json) => !isOurHook(h));
+    return hooks.length ? [{ ...entry, hooks }] : [];
+  });
+}
 
 function hookEntries(agent: AgentName, command: string): { event: string; entries: Json[] } {
   const cmd = `${command} ${agent}`;
@@ -104,9 +114,13 @@ export function install(agent: AgentName, opts: InstallOptions): Change[] {
   if (agent === 'antigravity') {
     data.polyfence = { [event]: entries };
   } else {
+    // Merged into anything but an object, the hook would be lost or the file left unreadable.
+    if (data.hooks != null && (typeof data.hooks !== 'object' || Array.isArray(data.hooks))) {
+      throw new Error(`${files.hooks} has a "hooks" value that is not an object; refusing to overwrite it`);
+    }
     data.hooks ??= {};
     const existing: Json[] = Array.isArray(data.hooks[event]) ? data.hooks[event] : [];
-    data.hooks[event] = [...existing.filter((e) => !isOurs(e)), ...entries];
+    data.hooks[event] = [...withoutOurs(existing), ...entries];
   }
   changes.push({ agent, file: files.hooks, action: writeFile(files.hooks, stringify(data), opts.dryRun) });
 
@@ -135,8 +149,8 @@ export function uninstall(agent: AgentName, opts: Omit<InstallOptions, 'command'
     } else if (data.hooks && typeof data.hooks === 'object') {
       for (const [event, list] of Object.entries<Json[]>(data.hooks)) {
         if (!Array.isArray(list)) continue;
-        const kept = list.filter((e) => !isOurs(e));
-        if (kept.length !== list.length) touched = true;
+        if (list.some(isOurs)) touched = true;
+        const kept = withoutOurs(list);
         if (kept.length) data.hooks[event] = kept;
         else delete data.hooks[event];
       }
