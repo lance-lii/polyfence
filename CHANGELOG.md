@@ -34,3 +34,5 @@ Hardening before the first release:
 - Windows: path rules handle drive letters, backslashes, Git Bash paths and `~`; `git.exe` is `git`; the `PowerShell` tool is parsed with `\` as a path separator. CI runs Node 20 and, without gating, Windows.
 - Hook events that carry no tool call get a neutral reply instead of a verdict.
 - Loaded and layered policies are cached within a process and refreshed as soon as a policy file or `trusted.json` changes.
+- `polyfence log -n 0` prints nothing, and an `-n` that isn't a non-negative integer is an error instead of printing the whole log.
+- `install` and `uninstall` remove only polyfence's hooks from a hook entry, so your own hooks in the same entry are kept. `install` refuses a settings file whose `hooks` value isn't an object instead of rewriting it.

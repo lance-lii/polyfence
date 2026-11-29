@@ -246,3 +246,44 @@ test('compile prints native rules', () => {
   assert.match(cli(['compile', 'codex'], dir).out, /prefix_rule/);
   assert.match(cli(['compile', 'gemini'], dir).out, /\[\[rule\]\]/);
 });
+
+test('log: -n 0 prints nothing, and an -n that is not a non-negative integer is an error', () => {
+  const dir = project('extends: [recommended]\n');
+  const file = path.join(dir, '.polyfence', 'audit.jsonl');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const entry = (i: number) => JSON.stringify({ ts: `2026-11-29T00:00:0${i}.000Z`, agent: 'claude', tool: 'shell', rawTool: 'Bash', summary: `cmd ${i}`, outcome: 'deny', sent: 'deny', cwd: dir });
+  fs.writeFileSync(file, [1, 2, 3].map(entry).join('\n') + '\n');
+  const summaries = (r: { out: string }) => r.out.split('\n').filter(Boolean).map((l) => JSON.parse(l).summary);
+
+  assert.deepEqual(summaries(cli(['log', '--json'], dir)), ['cmd 1', 'cmd 2', 'cmd 3']);
+  assert.deepEqual(summaries(cli(['log', '--json', '-n', '2'], dir)), ['cmd 2', 'cmd 3']);
+  for (const args of [['log', '-n', '0'], ['log', '--json', '-n', '0']]) assert.deepEqual(Object.values(cli(args, dir)), [0, '', ''], args.join(' '));
+  for (const n of [['abc'], ['-1'], ['1.5'], [''], []]) {
+    const r = cli(['log', '--json', '-n', ...n], dir);
+    assert.deepEqual([r.code, r.out], [1, ''], `-n ${n}`);
+    assert.match(r.err, /-n must be a non-negative integer/, `-n ${n}`);
+  }
+});
+
+test('the README CLI block lists the flags each command accepts', () => {
+  const readme = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../README.md'), 'utf8').replace(/\r\n/g, '\n');
+  const block = readme.split('\n## CLI\n')[1].split('```')[1];
+  // A line starting `polyfence <command>` begins that command's usage; indented lines continue it.
+  const usage: Record<string, string> = {};
+  let command = '';
+  for (const line of block.split('\n')) {
+    if (line.startsWith('polyfence ')) command = line.split(' ')[1];
+    if (command) usage[command] = (usage[command] ?? '') + ' ' + line;
+  }
+  const flags: Record<string, string[]> = {
+    init: ['--preset', '--force'],
+    install: ['--scope', '--command', '--policy', '--dry-run'],
+    uninstall: ['--scope', '--policy', '--dry-run'],
+    check: ['--explain', '--tool', '--path', '--url', '--json', '--cwd', '--agent', '--policy'],
+    test: ['--policy'],
+    trust: ['--revoke', '--policy'],
+    compile: ['--out', '--policy'],
+    log: ['-n', '--deny', '--outcome', '--json', '--policy'],
+  };
+  for (const [cmd, list] of Object.entries(flags)) for (const f of list) assert.ok(usage[cmd]?.includes(` [${f}`) || usage[cmd]?.includes(` ${f} `), `${cmd} ${f}`);
+});

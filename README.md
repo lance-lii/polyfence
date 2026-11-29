@@ -93,7 +93,7 @@ The `reason` goes back to the agent, so it changes course instead of retrying th
 - **🧷 A repository can't loosen your rules.** Your user-level policy keeps applying under every project policy. Until you run `polyfence trust` on a project's policy file, its `allow` settings do nothing and it can't drop or replace the built-in rules.
 - **🧪 Policies have tests.** `polyfence test` runs the `tests:` in your policy. Put it in CI and guardrail changes get reviewed like code.
 - **🧱 Two layers.** The hook is the main enforcement point. `install` also compiles what it can into Codex `prefix_rule`s and Gemini policy-engine TOML, so a missing or broken hook still leaves the native layer in place.
-- **📜 Audit log.** Every decision lands in `.polyfence/audit.jsonl`. `polyfence log --deny` shows you what your agents tried.
+- **📜 Audit log.** Calls a rule matches are logged to `.polyfence/audit.jsonl` next to the project's policy, or to `~/.config/polyfence/audit.jsonl` when there is no project policy. `audit: all` also logs the calls left to the agent. `polyfence log --deny` shows you what your agents tried.
 - **⚡ Fast and small.** ~30 ms per hook call. Zero runtime dependencies: it ships as one bundled file. No daemon, no network, no telemetry.
 - **🧯 Fails closed.** A broken policy file, a hook payload it can't read or an internal error denies tool calls with a clear message instead of silently letting everything through. If the hook can't run at all, only Claude Code can be told to block; see [Agent support](#agent-support).
 
@@ -169,22 +169,25 @@ Notes:
 ## CLI
 
 ```
-polyfence init [--preset recommended|strict]     create polyfence.yaml
-polyfence install [agents...] [--scope project|user] [--command <cmd>] [--dry-run]
-polyfence uninstall [agents...] [--scope project|user]
+polyfence init [--preset recommended|strict] [--force]   create polyfence.yaml
+polyfence install [agents...] [--scope project|user] [--command <cmd>] [--policy <file>] [--dry-run]
+polyfence uninstall [agents...] [--scope project|user] [--policy <file>] [--dry-run]
 polyfence check [--explain] -- <shell command>   evaluate a command (exit 2 on deny)
 polyfence check --tool read|write|edit --path <file>
 polyfence check --tool fetch --url <url>
-polyfence test                                   run the tests in polyfence.yaml
-polyfence trust [--revoke]                       let this project's policy use `allow`
-polyfence compile codex|gemini [--out file]      print native static rules
-polyfence log [-n 20] [--deny] [--json]          show the audit log
+                [--json] [--cwd <dir>] [--agent <agent>] [--policy <file>]   with any check
+polyfence test [--policy <file>]                 run the tests in polyfence.yaml
+polyfence trust [--revoke] [--policy <file>]     let this project's policy use `allow`
+polyfence compile codex|gemini [--out file] [--policy <file>]   print native static rules
+polyfence log [-n 20] [--deny] [--outcome deny|ask|allow|defer] [--json] [--policy <file>]   show the audit log
 polyfence doctor                                 show what is wired up where
 polyfence presets [name]                         list built-in rules
 polyfence hook [agent]                           (called by agents) read a hook payload on stdin
 ```
 
 `agents` is any of `claude`, `codex`, `gemini`, `antigravity`. The default is all four.
+
+`--policy <file>` uses that policy file as written instead of the one found from the current directory: no user-level layer and no `polyfence trust` needed. For `install` and `uninstall` it also picks the project the hooks go into, for `trust` it is the file to trust, and for `log` it picks that policy's audit log. `check --cwd` evaluates the call as if it were made in that directory, with the policy found from there, and `--agent` as if that agent made it (default `claude`). `log --deny` is short for `--outcome deny`.
 
 If you don't want a global install, run the hook through your project's `node_modules`:
 
