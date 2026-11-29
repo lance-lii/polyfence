@@ -260,10 +260,18 @@ function cmdTrust(args: Args): void {
   }
 }
 
+const LOG_OUTCOMES = ['deny', 'ask', 'allow', 'defer'];
+
 function cmdLog(args: Args): void {
   const count = args.flags.n ?? '20';
   if (count === true || !/^\d+$/.test(count)) fail(`-n must be a non-negative integer${count === true ? '' : `, got ${JSON.stringify(count)}`}`);
   const n = Number(count);
+  // Like --scope and --tool, the value must be written exactly: `DENY` would match no entry.
+  const wanted = args.flags.outcome;
+  if (wanted !== undefined && (wanted === true || !LOG_OUTCOMES.includes(wanted))) {
+    const hint = wanted !== true && LOG_OUTCOMES.includes(wanted.toLowerCase()) ? ` (did you mean "${wanted.toLowerCase()}"?)` : '';
+    fail(`--outcome must be deny, ask, allow or defer${wanted === true ? '' : `, got ${JSON.stringify(wanted)}`}${hint}`);
+  }
   const policy = loadOrFail(process.cwd(), flag(args, 'policy'));
   // Asking for no entries prints nothing; slice(-0) would return them all.
   if (n === 0) return;

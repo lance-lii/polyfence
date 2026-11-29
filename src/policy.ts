@@ -247,10 +247,22 @@ export function builtinPolicy(root: string, preset = 'recommended'): Policy {
   return buildPolicy({ extends: [preset] }, { root });
 }
 
+const TOP_KEYS = ['version', 'extends', 'disable', 'default', 'askFallback', 'audit', 'onError', 'rules', 'tests'];
 const DECISIONS = ['allow', 'ask', 'deny'];
 const OUTCOMES = [...DECISIONS, 'defer'];
 const MATCH_KEYS = ['tool', 'rawTool', 'agent', 'command', 'commandLine', 'script', 'path', 'readPath', 'writePath', 'url', 'outsideWorkspace'];
 const PATH_KEYS = ['path', 'readPath', 'writePath'];
+
+/** Levenshtein distance, for "did you mean" hints. */
+function distance(a: string, b: string): number {
+  let row = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j++) next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    row = next;
+  }
+  return row[b.length];
+}
 
 function isObj(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -349,6 +361,17 @@ export function buildPolicy(data: unknown, opts: { source?: string; root?: strin
   const file = opts.source;
   if (!isObj(data)) throw new PolicyError('policy must be a YAML mapping', file);
   if (data.version !== undefined && data.version !== 1) throw new PolicyError('only version: 1 is supported', file);
+  // A misspelt key (`rule:`, `defualt:`) would otherwise drop what it holds without a word.
+  for (const key of Object.keys(data)) {
+    if (TOP_KEYS.includes(key)) continue;
+    let near: string | undefined;
+    let best = 3;
+    for (const k of TOP_KEYS) {
+      const d = distance(key.toLowerCase(), k.toLowerCase());
+      if (d < best) [near, best] = [k, d];
+    }
+    throw new PolicyError(`unknown top-level key "${key}"${near ? `: did you mean "${near}"?` : ''} (expected one of ${TOP_KEYS.join(', ')})`, file);
+  }
 
   const presets = strList(data.extends, 'extends', file) ?? [];
   for (const p of presets) {

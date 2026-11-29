@@ -32,11 +32,32 @@ const REDACTIONS: Array<[RegExp, string]> = [
   [/(authorization:\s*(?:bearer|basic|token)\s+)[^\s'"]+/gi, '$1[redacted]'],
   [/((?:api[_-]?key|access[_-]?key|token|secret|password|passwd|pwd)["']?\s*[=:]\s*["']?)[^\s'"&]+/gi, '$1[redacted]'],
   [/\b(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|xox[abprs]-[A-Za-z0-9-]{10,})\b/g, '[redacted]'],
+  // The password in a URL, keeping the user: `https://user:pass@host`. The last `@` before the path ends it.
+  [/(\b[a-z][a-z0-9+.-]{0,31}:\/\/[^\s/?#:'"]*:)[^\s/?#'"]+@/gi, '$1[redacted]@'],
+  // `--password pass`, `--db-password "a b"`, Go-style `-password pass`; not `--password-stdin` or a flag after it.
+  [/(\s--?(?:[a-z0-9]+[-_])*pass(?:word|wd)(?:=|\s+))(?!-)(?:"[^"]*"|'[^']*'|[^\s'"]+)/gi, '$1[redacted]'],
 ];
+
+/** curl's `-u user:pass`, `-uuser:pass`, `--user[=]user:pass`, and `-U`/`--proxy-user` the same way. */
+const CURL_CREDENTIALS = /(\s(?:-[A-Za-z]*[uU]\s*|--(?:proxy-)?user(?:=|\s+)))("[^"]*"|'[^']*'|[^\s'"]+)/g;
+
+function redactCurl(command: string): string {
+  return command.replace(CURL_CREDENTIALS, (all, flag: string, value: string) => {
+    const quote = value[0] === '"' || value[0] === "'" ? value[0] : '';
+    const credentials = quote ? value.slice(1, -1) : value;
+    const colon = credentials.indexOf(':');
+    // `-u user` and `-u :` (Negotiate) carry no password.
+    if (colon === -1 || colon === credentials.length - 1) return all;
+    return `${flag}${quote}${credentials.slice(0, colon)}:[redacted]${quote}`;
+  });
+}
 
 /** Commands often carry credentials (`curl -H "Authorization: ..."`); keep them out of the log. */
 export function redact(text: string): string {
-  return REDACTIONS.reduce((t, [re, to]) => t.replace(re, to), text);
+  const out = REDACTIONS.reduce((t, [re, to]) => t.replace(re, to), text);
+  // Other programs use `-u` for something else (`docker run -u 1000:1000`), so only curl's is
+  // redacted: from `curl` to the end of its command, across quotes and `\` line continuations.
+  return out.replace(/\bcurl\b(?:"[^"]*"|'[^']*'|\\(?:\r\n|[\s\S])|[^|;&\n])*/gi, redactCurl);
 }
 
 export function auditFile(policy: Policy): string {
