@@ -261,12 +261,16 @@ function cmdTrust(args: Args): void {
 }
 
 function cmdLog(args: Args): void {
+  const count = args.flags.n ?? '20';
+  if (count === true || !/^\d+$/.test(count)) fail(`-n must be a non-negative integer${count === true ? '' : `, got ${JSON.stringify(count)}`}`);
+  const n = Number(count);
   const policy = loadOrFail(process.cwd(), flag(args, 'policy'));
+  // Asking for no entries prints nothing; slice(-0) would return them all.
+  if (n === 0) return;
   const file = auditFile(policy);
   let entries = readAudit(file);
   const outcome = flag(args, 'outcome') ?? (args.flags.deny ? 'deny' : undefined);
   if (outcome) entries = entries.filter((e) => e.outcome === outcome);
-  const n = Number(flag(args, 'n') ?? 20);
   entries = entries.slice(-n);
   if (args.flags.json) {
     for (const e of entries) console.log(JSON.stringify(e));

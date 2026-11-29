@@ -7197,7 +7197,14 @@ function readJson(file) {
     throw new Error(`${file} is not valid JSON (${err.message}); refusing to overwrite it`);
   }
 }
-var isOurs = (entry) => Array.isArray(entry?.hooks) && entry.hooks.some((h) => MARKER.test(String(h?.command ?? "")));
+var isOurHook = (hook) => MARKER.test(String(hook?.command ?? "")), isOurs = (entry) => Array.isArray(entry?.hooks) && entry.hooks.some(isOurHook);
+function withoutOurs(list) {
+  return list.flatMap((entry) => {
+    if (!isOurs(entry)) return [entry];
+    let hooks = entry.hooks.filter((h) => !isOurHook(h));
+    return hooks.length ? [{ ...entry, hooks }] : [];
+  });
+}
 function hookEntries(agent, command) {
   let cmd = `${command} ${agent}`;
   switch (agent) {
@@ -7225,9 +7232,11 @@ function install(agent, opts) {
   if (agent === "antigravity")
     data.polyfence = { [event]: entries };
   else {
+    if (data.hooks != null && (typeof data.hooks != "object" || Array.isArray(data.hooks)))
+      throw new Error(`${files.hooks} has a "hooks" value that is not an object; refusing to overwrite it`);
     data.hooks ??= {};
     let existing = Array.isArray(data.hooks[event]) ? data.hooks[event] : [];
-    data.hooks[event] = [...existing.filter((e) => !isOurs(e)), ...entries];
+    data.hooks[event] = [...withoutOurs(existing), ...entries];
   }
   if (changes.push({ agent, file: files.hooks, action: writeFile(files.hooks, stringify(data), opts.dryRun) }), files.rules) {
     let compiled = agent === "codex" ? compileCodex(opts.policy) : compileGemini(opts.policy), note = agent === "gemini" && opts.scope === "project" ? "Gemini ignores workspace policies today; use --scope user to activate the static layer" : agent === "codex" && opts.scope === "project" ? "Codex loads project rules and hooks only for trusted projects" : void 0;
@@ -7244,8 +7253,9 @@ function uninstall(agent, opts) {
     else if (data.hooks && typeof data.hooks == "object") {
       for (let [event, list] of Object.entries(data.hooks)) {
         if (!Array.isArray(list)) continue;
-        let kept = list.filter((e) => !isOurs(e));
-        kept.length !== list.length && (touched = !0), kept.length ? data.hooks[event] = kept : delete data.hooks[event];
+        list.some(isOurs) && (touched = !0);
+        let kept = withoutOurs(list);
+        kept.length ? data.hooks[event] = kept : delete data.hooks[event];
       }
       Object.keys(data.hooks).length || delete data.hooks;
     }
@@ -7502,10 +7512,12 @@ function cmdTrust(args) {
   revoke ? console.log(`${c.green("revoked")} ${file}`) : (console.log(`${c.green("trusted")} ${file}`), console.log(c.dim("The policy now applies as written, including `allow`, `disable` and replaced built-in rules. Editing the file withdraws trust.")));
 }
 function cmdLog(args) {
-  let policy = loadOrFail(process.cwd(), flag(args, "policy")), file = auditFile(policy), entries = readAudit(file), outcome = flag(args, "outcome") ?? (args.flags.deny ? "deny" : void 0);
-  outcome && (entries = entries.filter((e) => e.outcome === outcome));
-  let n = Number(flag(args, "n") ?? 20);
-  if (entries = entries.slice(-n), args.flags.json) {
+  let count = args.flags.n ?? "20";
+  (count === !0 || !/^\d+$/.test(count)) && fail(`-n must be a non-negative integer${count === !0 ? "" : `, got ${JSON.stringify(count)}`}`);
+  let n = Number(count), policy = loadOrFail(process.cwd(), flag(args, "policy"));
+  if (n === 0) return;
+  let file = auditFile(policy), entries = readAudit(file), outcome = flag(args, "outcome") ?? (args.flags.deny ? "deny" : void 0);
+  if (outcome && (entries = entries.filter((e) => e.outcome === outcome)), entries = entries.slice(-n), args.flags.json) {
     for (let e of entries) console.log(JSON.stringify(e));
     return;
   }
