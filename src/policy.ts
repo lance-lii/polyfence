@@ -310,11 +310,7 @@ function oneOf<T extends string>(v: unknown, allowed: readonly string[], where: 
 
 function parseMatch(raw: unknown, where: string, file?: string): MatchSpec {
   if (!isObj(raw)) throw new PolicyError(`${where}.match must be a mapping`, file);
-  for (const key of Object.keys(raw)) {
-    if (!MATCH_KEYS.includes(key)) {
-      throw new PolicyError(`${where}.match: unknown key "${key}" (expected one of ${MATCH_KEYS.join(', ')})`, file);
-    }
-  }
+  rejectUnknownKeys(raw, MATCH_KEYS, `${where}.match: unknown key`, file);
   const match: MatchSpec = {};
   const tools = strList(raw.tool, `${where}.match.tool`, file);
   if (tools) {

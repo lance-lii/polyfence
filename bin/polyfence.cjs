@@ -6645,9 +6645,7 @@ function oneOf(v, allowed, where, fallback, file) {
 }
 function parseMatch(raw, where, file) {
   if (!isObj(raw)) throw new PolicyError(`${where}.match must be a mapping`, file);
-  for (let key of Object.keys(raw))
-    if (!MATCH_KEYS.includes(key))
-      throw new PolicyError(`${where}.match: unknown key "${key}" (expected one of ${MATCH_KEYS.join(", ")})`, file);
+  rejectUnknownKeys(raw, MATCH_KEYS, `${where}.match: unknown key`, file);
   let match = {}, tools = strList(raw.tool, `${where}.match.tool`, file);
   if (tools) {
     for (let t of tools)
@@ -6744,19 +6742,25 @@ var MAX_BYTES = 5 * 1024 * 1024, REDACTIONS = [
   [/(\b[a-z][a-z0-9+.-]{0,31}:\/\/[^\s/?#:'"]*:)[^\s/?#'"]+@/gi, "$1[redacted]@"],
   // `--password pass`, `--db-password "a b"`, Go-style `-password pass`; not `--password-stdin` or a flag after it.
   [/(\s--?(?:[a-z0-9]+[-_])*pass(?:word|wd)(?:=|\s+))(?!-)(?:"[^"]*"|'[^']*'|[^\s'"]+)/gi, "$1[redacted]"]
-], CURL_CREDENTIALS = /(\s(?:-[A-Za-z]*[uU]\s*|--(?:proxy-)?user(?:=|\s+)))("[^"]*"|'[^']*'|[^\s'"]+)/g, HTTPIE_CREDENTIALS = /(\s(?:-a\s*|--auth(?:=|\s+)))("[^"]*"|'[^']*'|[^\s'"]+)/g, MYSQL_PASSWORD = /(\s-p)("[^"]*"|'[^']*'|[^\s'"]+)/g, SSHPASS_PASSWORD = /^(\S+(?:\s+-(?:[fdP]\s*(?:"[^"]*"|'[^']*'|[^\s'"]+)|[ehvV]\S*))*\s+-p\s*)("[^"]*"|'[^']*'|[^\s'"]+)/, SMB_CREDENTIALS = /(\s(?:-U\s*|--user(?:=|\s+)))("[^"]*"|'[^']*'|[^\s'"]+)/g;
+], CURL_CREDENTIALS = /(\s(?:-[A-Za-z]*[uU]\s*|--(?:proxy-)?user(?:=|\s+)))("[^"]*"|'[^']*'|[^\s'"]+)/g, HTTPIE_CREDENTIALS = /(\s(?:-a\s*|--auth(?:=|\s+)))("[^"]*"|'[^']*'|[^\s'"]+)/g, HTTPIE_AUTH_TYPE = /\s(?:-A(?:=|\s*)|--auth-type(?:=|\s+))(["']?)([A-Za-z]+)\1(?!\S)/g, bearer = (command) => [...command.matchAll(HTTPIE_AUTH_TYPE)].at(-1)?.[2].toLowerCase() === "bearer", MYSQL_PASSWORD = /(\s-p)("[^"]*"|'[^']*'|[^\s'"]+)/g, SSHPASS_PASSWORD = /^(\S+(?:\s+-(?:[fdP]\s*(?:"[^"]*"|'[^']*'|[^\s'"]+)|[ehvV]\S*))*\s+-p\s*)("[^"]*"|'[^']*'|[^\s'"]+)/, SMB_CREDENTIALS = /(\s(?:-U\s*|--user(?:=|\s+)))("[^"]*"|'[^']*'|[^\s'"]+)/g;
 function secretAfter(sep) {
   return (all, flag2, value) => {
     let quote = value[0] === '"' || value[0] === "'" ? value[0] : "", credentials = quote ? value.slice(1, -1) : value, at = credentials.indexOf(sep);
     return at === -1 || credentials === sep ? all : at === credentials.length - 1 ? sep === ":" ? `${flag2}${quote}[redacted]:${quote}` : all : `${flag2}${quote}${credentials.slice(0, at)}${sep}[redacted]${quote}`;
   };
 }
+function secretValue(_all, flag2, value) {
+  let quote = value[0] === '"' || value[0] === "'" ? value[0] : "";
+  return `${flag2}${quote}[redacted]${quote}`;
+}
 var REST = String.raw`(?:"[^"]*"|'[^']*'|\\(?:\r\n|[\s\S])|[^|;&\n])*`, program = (names) => new RegExp(String.raw`(?<![\w.:-])(?:${names})(?:\.exe)?(?=\s)${REST}`, "gi"), PROGRAM_REDACTIONS = [
   [new RegExp(String.raw`\bcurl\b${REST}`, "gi"), (command) => command.replace(CURL_CREDENTIALS, secretAfter(":"))],
-  [program("https?|xh"), (command) => command.replace(HTTPIE_CREDENTIALS, secretAfter(":"))],
-  [program("mysql|mysqldump|mysqladmin|mariadb"), (command) => command.replace(MYSQL_PASSWORD, "$1[redacted]")],
+  [program("https?|xh"), (command) => command.replace(HTTPIE_CREDENTIALS, bearer(command) ? secretValue : secretAfter(":"))],
+  [program("mysql(?:dump|admin|import|show|check|pump|binlog|sh)?|mariadb(?:-(?:dump|admin|import|show|check))?"), (command) => command.replace(MYSQL_PASSWORD, "$1[redacted]")],
   [program("sshpass"), (command) => command.replace(SSHPASS_PASSWORD, "$1[redacted]")],
-  [program("smbclient"), (command) => command.replace(SMB_CREDENTIALS, secretAfter("%"))]
+  [program("smbclient|rpcclient|smbcacls|smbcquotas|smbtree|smbget"), (command) => command.replace(SMB_CREDENTIALS, secretAfter("%"))],
+  // Samba's `net` with its method first, as its synopsis has it: `net ads join -U admin%pass`.
+  [program(String.raw`net\s+(?:rpc|ads|rap)`), (command) => command.replace(SMB_CREDENTIALS, secretAfter("%"))]
 ];
 function redact(text) {
   let out = REDACTIONS.reduce((t, [re, to]) => t.replace(re, to), text);
