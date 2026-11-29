@@ -86,7 +86,6 @@ export interface PolicyTest {
   write?: string;
   edit?: string;
   fetch?: string;
-  tool?: string;
   agent?: AgentName;
   expect: Outcome;
   rule?: string;

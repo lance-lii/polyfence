@@ -2,6 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { redact } from '../src/audit.js';
 
+// Stripe keys are put together at run time: GitHub's push protection rejects key-shaped literals, even fake ones.
+const stripeKey = (prefix: string) => `${prefix}_s3cret51HxYzAbCdEfGhIjKl`;
+
 // [as run, as logged]
 const redacted: Array<[string, string]> = [
   // A password in a URL goes; the user stays.
@@ -35,6 +38,39 @@ const redacted: Array<[string, string]> = [
   ['wget --http-password s3cret https://x/f', 'wget --http-password [redacted] https://x/f'],
   ['app --db-password s3cret', 'app --db-password [redacted]'],
   ['app -password s3cret', 'app -password [redacted]'],
+  // curl -u with an empty password: the user is an API key, as Stripe takes it.
+  ['curl -u key_s3cret: https://api.x', 'curl -u [redacted]: https://api.x'],
+  ['curl -u "key_s3cret:" https://api.x', 'curl -u "[redacted]:" https://api.x'],
+  ['curl --user=key_s3cret: -U proxy_s3cret: https://api.x', 'curl --user=[redacted]: -U [redacted]: https://api.x'],
+  // Stripe secret and restricted keys, wherever they appear.
+  [`curl https://api.stripe.com/v1/charges -u ${stripeKey('sk_test')}:`, 'curl https://api.stripe.com/v1/charges -u [redacted]:'],
+  [`stripe listen --api-key ${stripeKey('sk_live')}`, 'stripe listen --api-key [redacted]'],
+  [`export STRIPE_KEY=${stripeKey('rk_live')}`, 'export STRIPE_KEY=[redacted]'],
+  [`deploy ${stripeKey('rk_test')}`, 'deploy [redacted]'],
+  // The MySQL clients' -ppass.
+  ['mysql -uroot -ps3cret app', 'mysql -uroot -p[redacted] app'],
+  ["mysql -h db -P3306 -u root -p's3cret two' app", 'mysql -h db -P3306 -u root -p[redacted] app'],
+  ['mysqldump -uroot -ps3cret app | gzip > app.sql.gz', 'mysqldump -uroot -p[redacted] app | gzip > app.sql.gz'],
+  ['mysqladmin -uroot -p"s3cret" status', 'mysqladmin -uroot -p[redacted] status'],
+  ['docker exec -i db mariadb -uroot -ps3cret app < dump.sql', 'docker exec -i db mariadb -uroot -p[redacted] app < dump.sql'],
+  ['/usr/bin/mysql -ps3cret app', '/usr/bin/mysql -p[redacted] app'],
+  // sshpass's -p, but not the -p of the command it runs.
+  ['sshpass -p s3cret ssh -p 2222 deploy@host', 'sshpass -p [redacted] ssh -p 2222 deploy@host'],
+  ['sshpass -ps3cret scp -P 2222 f deploy@host:', 'sshpass -p[redacted] scp -P 2222 f deploy@host:'],
+  ["sshpass -v -P 'assword:' -p 's3cret two' ssh host", "sshpass -v -P 'assword:' -p [redacted] ssh host"],
+  // httpie and xh: -a and --auth.
+  ['http -a alice:s3cret https://api.x', 'http -a alice:[redacted] https://api.x'],
+  ['http --auth=alice:s3cret POST api.x name=x', 'http --auth=alice:[redacted] POST api.x name=x'],
+  ['https -A digest --auth "alice:two s3cret" api.x', 'https -A digest --auth "alice:[redacted]" api.x'],
+  ['xh -aalice:s3cret api.x', 'xh -aalice:[redacted] api.x'],
+  ['http -a key_s3cret: api.x', 'http -a [redacted]: api.x'],
+  // smbclient: what follows the %.
+  ['smbclient //files/share -U alice%s3cret -c ls', 'smbclient //files/share -U alice%[redacted] -c ls'],
+  ['smbclient //files/share -Ualice%s3cret', 'smbclient //files/share -Ualice%[redacted]'],
+  ["smbclient -U 'CORP\\alice%two s3cret' //files/share", "smbclient -U 'CORP\\alice%[redacted]' //files/share"],
+  ['smbclient --user=alice%s3cret //files/share', 'smbclient --user=alice%[redacted] //files/share'],
+  ['smbclient --user alice%s3cret //files/share', 'smbclient --user alice%[redacted] //files/share'],
+  ["bash -c 'sshpass -p s3cret ssh host; mysql -ps3cret app'", "bash -c 'sshpass -p [redacted] ssh host; mysql -p[redacted] app'"],
 ];
 
 const untouched = [
@@ -60,6 +96,28 @@ const untouched = [
   'mysql -u root --password -h db app',
   'ssh -p 2222 deploy@host',
   'git commit -m "reset the password flow"',
+  // -p is a port, a parent directory, a PID or a patch to other programs; `mysql -p db` asks for the password.
+  'mysql -u root -p app',
+  'mysql -h db -P3306 -P 3306 -uroot -p',
+  'mkdir -p build/out && cp -p a b',
+  'docker run -p 3306:3306 -d mysql:8',
+  'docker compose -f mysql.yml -pproj up',
+  'lsof -p 1234',
+  'git add -p',
+  'npx next dev -p 3000',
+  'sshpass -f ~/.pw ssh -p 2222 deploy@host',
+  'sshpass -e ssh -p2222 deploy@host',
+  // -a and -U to other programs, and the forms that carry no password.
+  'npx http-server -a 0.0.0.0 -p 8080',
+  'python -m http.server 8000',
+  'wget http://example.com/f -a wget.log',
+  'http -a alice https://api.x',
+  'smbclient -L //files -U alice',
+  'smbclient -L //files -U alice%',
+  'sort -u names.txt',
+  // Publishable keys are public, and these are not keys.
+  'echo pk_test_4eC39HqLyjWDarjtT1zdp7dc',
+  'pytest tests/test_sk_test_helpers.py -k sk_test_short',
 ];
 
 for (const [command, logged] of redacted) {

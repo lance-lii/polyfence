@@ -31,7 +31,7 @@ const MAX_BYTES = 5 * 1024 * 1024;
 const REDACTIONS: Array<[RegExp, string]> = [
   [/(authorization:\s*(?:bearer|basic|token)\s+)[^\s'"]+/gi, '$1[redacted]'],
   [/((?:api[_-]?key|access[_-]?key|token|secret|password|passwd|pwd)["']?\s*[=:]\s*["']?)[^\s'"&]+/gi, '$1[redacted]'],
-  [/\b(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|xox[abprs]-[A-Za-z0-9-]{10,})\b/g, '[redacted]'],
+  [/\b(?:sk-[A-Za-z0-9_-]{20,}|[rs]k_(?:test|live)_[A-Za-z0-9]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|xox[abprs]-[A-Za-z0-9-]{10,})\b/g, '[redacted]'],
   // The password in a URL, keeping the user: `https://user:pass@host`. The last `@` before the path ends it.
   [/(\b[a-z][a-z0-9+.-]{0,31}:\/\/[^\s/?#:'"]*:)[^\s/?#'"]+@/gi, '$1[redacted]@'],
   // `--password pass`, `--db-password "a b"`, Go-style `-password pass`; not `--password-stdin` or a flag after it.
@@ -40,24 +40,50 @@ const REDACTIONS: Array<[RegExp, string]> = [
 
 /** curl's `-u user:pass`, `-uuser:pass`, `--user[=]user:pass`, and `-U`/`--proxy-user` the same way. */
 const CURL_CREDENTIALS = /(\s(?:-[A-Za-z]*[uU]\s*|--(?:proxy-)?user(?:=|\s+)))("[^"]*"|'[^']*'|[^\s'"]+)/g;
+/** httpie's and xh's `-a user:pass`, `-auser:pass` and `--auth[=]user:pass`. `-A` is the auth type. */
+const HTTPIE_CREDENTIALS = /(\s(?:-a\s*|--auth(?:=|\s+)))("[^"]*"|'[^']*'|[^\s'"]+)/g;
+/** The MySQL clients' `-ppass`. With a space, `-p db` asks for the password and names a database. */
+const MYSQL_PASSWORD = /(\s-p)("[^"]*"|'[^']*'|[^\s'"]+)/g;
+/** sshpass's `-p pass` or `-ppass` among its own options, not in the command it runs (`ssh -p 2222`). */
+const SSHPASS_PASSWORD = /^(\S+(?:\s+-(?:[fdP]\s*(?:"[^"]*"|'[^']*'|[^\s'"]+)|[ehvV]\S*))*\s+-p\s*)("[^"]*"|'[^']*'|[^\s'"]+)/;
+/** smbclient's `-U user%pass`, `-Uuser%pass` and `--user[=]user%pass`. */
+const SMB_CREDENTIALS = /(\s(?:-U\s*|--user(?:=|\s+)))("[^"]*"|'[^']*'|[^\s'"]+)/g;
 
-function redactCurl(command: string): string {
-  return command.replace(CURL_CREDENTIALS, (all, flag: string, value: string) => {
+/** Keeps the flag, any quotes, and what comes before `sep`; `[redacted]` replaces what comes after. */
+function secretAfter(sep: string) {
+  return (all: string, flag: string, value: string): string => {
     const quote = value[0] === '"' || value[0] === "'" ? value[0] : '';
     const credentials = quote ? value.slice(1, -1) : value;
-    const colon = credentials.indexOf(':');
+    const at = credentials.indexOf(sep);
     // `-u user` and `-u :` (Negotiate) carry no password.
-    if (colon === -1 || colon === credentials.length - 1) return all;
-    return `${flag}${quote}${credentials.slice(0, colon)}:[redacted]${quote}`;
-  });
+    if (at === -1 || credentials === sep) return all;
+    // `-u sk_test_...:`: an API key sent as the user, with no password, is the secret.
+    if (at === credentials.length - 1) return sep === ':' ? `${flag}${quote}[redacted]:${quote}` : all;
+    return `${flag}${quote}${credentials.slice(0, at)}${sep}[redacted]${quote}`;
+  };
 }
+
+/** From the command's name to the end of its command, across quotes and `\` line continuations. */
+const REST = String.raw`(?:"[^"]*"|'[^']*'|\\(?:\r\n|[\s\S])|[^|;&\n])*`;
+/** A program's name as a whole word (`/usr/bin/mysql`, `mysql.exe`, not `mysql:8` or `http://`), with arguments. */
+const program = (names: string) => new RegExp(String.raw`(?<![\w.:-])(?:${names})(?:\.exe)?(?=\s)${REST}`, 'gi');
+
+/**
+ * Flags that hold a password in some programs mean something else in others (`docker run -u
+ * 1000:1000`, `ssh -p 2222`, `mkdir -p`), so each is redacted only in its program's command.
+ */
+const PROGRAM_REDACTIONS: Array<[RegExp, (command: string) => string]> = [
+  [new RegExp(String.raw`\bcurl\b${REST}`, 'gi'), (command) => command.replace(CURL_CREDENTIALS, secretAfter(':'))],
+  [program('https?|xh'), (command) => command.replace(HTTPIE_CREDENTIALS, secretAfter(':'))],
+  [program('mysql|mysqldump|mysqladmin|mariadb'), (command) => command.replace(MYSQL_PASSWORD, '$1[redacted]')],
+  [program('sshpass'), (command) => command.replace(SSHPASS_PASSWORD, '$1[redacted]')],
+  [program('smbclient'), (command) => command.replace(SMB_CREDENTIALS, secretAfter('%'))],
+];
 
 /** Commands often carry credentials (`curl -H "Authorization: ..."`); keep them out of the log. */
 export function redact(text: string): string {
   const out = REDACTIONS.reduce((t, [re, to]) => t.replace(re, to), text);
-  // Other programs use `-u` for something else (`docker run -u 1000:1000`), so only curl's is
-  // redacted: from `curl` to the end of its command, across quotes and `\` line continuations.
-  return out.replace(/\bcurl\b(?:"[^"]*"|'[^']*'|\\(?:\r\n|[\s\S])|[^|;&\n])*/gi, redactCurl);
+  return PROGRAM_REDACTIONS.reduce((t, [re, inCommand]) => t.replace(re, inCommand), out);
 }
 
 export function auditFile(policy: Policy): string {

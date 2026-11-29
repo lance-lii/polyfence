@@ -52,6 +52,17 @@ const bad: Array<[string, unknown, RegExp]> = [
   ['misspelt default', { defualt: 'deny' }, /^unknown top-level key "defualt": did you mean "default"\?/],
   ['top-level key in the wrong case', { onerror: 'allow' }, /^unknown top-level key "onerror": did you mean "onError"\?/],
   ['unrelated top-level key', { extends: ['recommended'], name: 'my policy' }, /^unknown top-level key "name" \(expected one of version, /],
+  // Inside a rule: a misspelt `decision` used to leave it at deny, a misspelt `reason` dropped it.
+  ['misspelt rule decision', { rules: [{ match: { command: 'x' }, decison: 'ask' }] }, /^rules\[0\]: unknown key "decison": did you mean "decision"\? \(expected one of id, decision, reason, match\)$/],
+  ['misspelt rule reason', { rules: [{ id: 'a', match: { command: 'x' } }, { id: 'b', match: { command: 'y' }, reasn: 'why' }] }, /^rules\[1\]: unknown key "reasn": did you mean "reason"\?/],
+  ['rule key in the wrong case', { rules: [{ ID: 'a', match: { command: 'x' } }] }, /^rules\[0\]: unknown key "ID": did you mean "id"\?/],
+  ['match key outside match', { rules: [{ id: 'a', command: 'make deploy *', match: { tool: 'shell' } }] }, /^rules\[0\]: unknown key "command" \(expected one of id, decision, reason, match\)$/],
+  ['internal rule field', { extends: ['recommended'], rules: [{ id: 'no-force-push', match: { command: 'x' }, preset: 'recommended' }] }, /^rules\[0\]: unknown key "preset" \(expected/],
+  // Inside a test: `expct` used to report "expect is required", `tool` was dropped.
+  ['misspelt test kind', { tests: [{ shel: 'ls', expect: 'deny' }] }, /^tests\[0\]: unknown key "shel": did you mean "shell"\? \(expected one of name, shell, read, write, edit, fetch, agent, expect, rule\)$/],
+  ['misspelt test expect', { tests: [{ shell: 'ls', expct: 'deny' }] }, /^tests\[0\]: unknown key "expct": did you mean "expect"\?/],
+  ['misspelt test rule', { tests: [{ shell: 'ls', expect: 'defer' }, { shell: 'git push -f', expect: 'deny', rulle: 'no-force-push' }] }, /^tests\[1\]: unknown key "rulle": did you mean "rule"\?/],
+  ['test tool', { tests: [{ tool: 'read', read: '.env', expect: 'deny' }] }, /^tests\[0\]: unknown key "tool" \(expected one of name, shell, read, write, edit, fetch, agent, expect, rule\)$/],
 ];
 
 for (const [name, data, message] of bad) {
@@ -100,7 +111,7 @@ test('policy tests report rule mismatches', () => {
   assert.equal(wrongOutcome.actual, 'deny');
 });
 
-test('the policies in the README, the init template and examples/ use only known top-level keys', () => {
+test('the policies in the README, the init template, examples/ and every preset rule use only known keys', () => {
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
   const readme = fs.readFileSync(path.join(root, 'README.md'), 'utf8').replace(/\r\n/g, '\n');
   const blocks = [...readme.matchAll(/```yaml\n([\s\S]*?)```/g)].map((m) => m[1]).filter((b) => /^version: 1$/m.test(b));
@@ -108,8 +119,13 @@ test('the policies in the README, the init template and examples/ use only known
   const examples = fs.readdirSync(path.join(root, 'examples')).map((f) => fs.readFileSync(path.join(root, 'examples', f), 'utf8'));
   for (const text of [...blocks, INIT_TEMPLATE, ...examples]) assert.doesNotThrow(() => build(parseYaml(text)), text.slice(0, 60));
   // Every key the reference documents, together.
-  const keys = Object.keys(parseYaml(blocks[1]));
-  assert.deepEqual(keys, ['version', 'extends', 'disable', 'default', 'askFallback', 'audit', 'onError', 'rules', 'tests']);
+  const reference = parseYaml(blocks[1]);
+  assert.deepEqual(Object.keys(reference), ['version', 'extends', 'disable', 'default', 'askFallback', 'audit', 'onError', 'rules', 'tests']);
+  assert.deepEqual(Object.keys(reference.rules[0]), ['id', 'decision', 'reason', 'match']);
+  // A preset rule copied into a policy, to override it, builds as it is.
+  for (const [name, rules] of Object.entries(PRESETS)) {
+    for (const rule of rules) assert.doesNotThrow(() => build({ rules: [rule] }), `${name}: ${rule.id}`);
+  }
 });
 
 test('the init template is a valid policy whose tests pass', () => {
