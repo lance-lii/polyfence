@@ -266,7 +266,7 @@ test('log: -n 0 prints nothing, and an -n that is not a non-negative integer is 
 });
 
 test('the README CLI block lists the flags each command accepts', () => {
-  const readme = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../README.md'), 'utf8');
+  const readme = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../README.md'), 'utf8').replace(/\r\n/g, '\n');
   const block = readme.split('\n## CLI\n')[1].split('```')[1];
   // A line starting `polyfence <command>` begins that command's usage; indented lines continue it.
   const usage: Record<string, string> = {};
