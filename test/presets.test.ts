@@ -48,6 +48,14 @@ const SHELL_CASES: Array<[string, Outcome, string?]> = [
   // a script read from a heredoc keeps the input/output redirect split (#1)
   ["bash <<'EOF'\njq . < polyfence.yaml\nEOF", 'defer'],
   ["bash <<'EOF'\necho '{}' > .claude/settings.json\nEOF", 'deny', 'protect-guardrails'],
+  // bash expands a `$(...)` or backtick inside arithmetic, and `$((cmd) )` is a command substitution
+  ['echo $(( $(rm -rf ~) + 1 ))', 'deny', 'no-rm-rf-root'],
+  ['n=$(( `git push --force` ))', 'deny', 'no-force-push'],
+  ['echo "$(( $(git push -f) ))"', 'deny', 'no-force-push'],
+  ['echo $((rm -rf ~) )', 'deny', 'no-rm-rf-root'],
+  ['echo $((git push -f)&&(true))', 'deny', 'no-force-push'],
+  ['cat <<EOF > notes.txt\n$(( $(git push --force) ))\nEOF', 'deny', 'no-force-push'],
+  ['echo $(( (2 + 3) * 4 )) $((i << 2))', 'defer'],
   ['git push --force-with-lease', 'ask', 'ask-force-with-lease'],
   ['git push origin main', 'defer'],
   ['git push --follow-tags', 'defer'],
