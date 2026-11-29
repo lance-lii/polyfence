@@ -119,7 +119,11 @@ export function install(agent: AgentName, opts: InstallOptions): Change[] {
       throw new Error(`${files.hooks} has a "hooks" value that is not an object; refusing to overwrite it`);
     }
     data.hooks ??= {};
-    const existing: Json[] = Array.isArray(data.hooks[event]) ? data.hooks[event] : [];
+    // Same for the event's list: replacing it would discard whatever the user put there.
+    if (data.hooks[event] != null && !Array.isArray(data.hooks[event])) {
+      throw new Error(`${files.hooks} has a "hooks.${event}" value that is not an array; refusing to overwrite it`);
+    }
+    const existing: Json[] = data.hooks[event] ?? [];
     data.hooks[event] = [...withoutOurs(existing), ...entries];
   }
   changes.push({ agent, file: files.hooks, action: writeFile(files.hooks, stringify(data), opts.dryRun) });

@@ -108,3 +108,22 @@ test('POSIX paths behave the same on any host', () => {
   assert.ok(pathMatches('/c/Users/me/x', '/c/Users/**', ctx), '/c/ is an ordinary directory here');
   assert.ok(!pathMatches('/work/other/src/a.ts', 'src/**', ctx));
 });
+
+test('a name that starts with two dots is inside the root; only .. and ../ leave it', () => {
+  for (const platform of [
+    { path: path.posix, home: '/home/me', caseInsensitive: false },
+    { path: path.win32, home: 'C:\\Users\\me', caseInsensitive: true },
+  ] satisfies Platform[]) {
+    const root = platform.path === path.win32 ? 'C:\\work\\app' : '/work/app';
+    const at = (rel: string) => resolvePath(rel, { cwd: root, root, platform });
+    const label = platform.path === path.win32 ? 'win32' : 'posix';
+    assert.ok(isInside(at('..data/key'), root, platform), label);
+    assert.ok(isInside(at('...'), root, platform), label);
+    assert.ok(!isInside(at('..'), root, platform), label);
+    assert.ok(!isInside(at('../x'), root, platform), label);
+    assert.ok(!isInside(at('../..data'), root, platform), label);
+    const ctx = { cwd: root, root, platform };
+    assert.ok(pathMatches('..data/key', '..data/**', ctx), label);
+    assert.ok(!pathMatches('../data/key', 'data/**', ctx), label);
+  }
+});

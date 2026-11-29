@@ -172,7 +172,8 @@ export function resolvePath(p: string, ctx: PathContext): string {
 export function isInside(abs: string, root: string, pf: Platform = HOST): boolean {
   const lower = (s: string) => (pf.caseInsensitive ? s.toLowerCase() : s);
   const rel = pf.path.relative(lower(root), lower(abs));
-  return rel === '' || (!rel.startsWith('..') && !pf.path.isAbsolute(rel));
+  // `..` or `../x` is outside; `..data/x` is a name inside the root.
+  return rel === '' || (rel !== '..' && !rel.startsWith('..' + pf.path.sep) && !pf.path.isAbsolute(rel));
 }
 
 /** Does one concrete path match one (non-negated) path glob? */

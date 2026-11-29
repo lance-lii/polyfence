@@ -5579,7 +5579,7 @@ function resolvePath(p, ctx) {
 }
 function isInside(abs, root, pf = HOST) {
   let lower = (s) => pf.caseInsensitive ? s.toLowerCase() : s, rel = pf.path.relative(lower(root), lower(abs));
-  return rel === "" || !rel.startsWith("..") && !pf.path.isAbsolute(rel);
+  return rel === "" || rel !== ".." && !rel.startsWith(".." + pf.path.sep) && !pf.path.isAbsolute(rel);
 }
 function pathMatches(p, pattern, ctx) {
   let pf = ctx.platform ?? HOST, flags = pf.caseInsensitive ? "i" : "", compiled = (kind, glob2) => memo(kind + flags, glob2, () => new RegExp("^" + pathGlobSource(glob2) + "$", flags)), abs = resolvePath(p, ctx), lit = regexLiteral(pattern, !0);
@@ -6745,6 +6745,7 @@ function record(policy, call, verdict, sent, context = {}) {
   } catch {
   }
 }
+var isEntry = (e) => typeof e == "object" && e !== null && ["ts", "agent", "summary", "outcome"].every((k) => typeof e[k] == "string");
 function readAudit(file) {
   if (!import_node_fs2.default.existsSync(file)) return [];
   let out = [];
@@ -6752,7 +6753,8 @@ function readAudit(file) {
 `))
     if (line.trim())
       try {
-        out.push(JSON.parse(line));
+        let entry = JSON.parse(line);
+        isEntry(entry) && out.push(entry);
       } catch {
       }
   return out;
@@ -7234,8 +7236,9 @@ function install(agent, opts) {
   else {
     if (data.hooks != null && (typeof data.hooks != "object" || Array.isArray(data.hooks)))
       throw new Error(`${files.hooks} has a "hooks" value that is not an object; refusing to overwrite it`);
-    data.hooks ??= {};
-    let existing = Array.isArray(data.hooks[event]) ? data.hooks[event] : [];
+    if (data.hooks ??= {}, data.hooks[event] != null && !Array.isArray(data.hooks[event]))
+      throw new Error(`${files.hooks} has a "hooks.${event}" value that is not an array; refusing to overwrite it`);
+    let existing = data.hooks[event] ?? [];
     data.hooks[event] = [...withoutOurs(existing), ...entries];
   }
   if (changes.push({ agent, file: files.hooks, action: writeFile(files.hooks, stringify(data), opts.dryRun) }), files.rules) {
@@ -7578,19 +7581,22 @@ async function cmdHook(args) {
 var HELP = `${c.bold("polyfence")} ${c.dim(VERSION)} \u2014 one guardrail policy for every AI coding agent
 
 ${c.bold("Usage")}
-  polyfence init [--preset recommended|strict]     create polyfence.yaml
-  polyfence install [agents...] [--scope project|user] [--command <cmd>] [--dry-run]
-  polyfence uninstall [agents...] [--scope project|user]
-  polyfence check [--explain] -- <shell command>   evaluate a command
+  polyfence init [--preset recommended|strict] [--force]   create polyfence.yaml
+  polyfence install [agents...] [--scope project|user] [--command <cmd>] [--policy <file>] [--dry-run]
+  polyfence uninstall [agents...] [--scope project|user] [--policy <file>] [--dry-run]
+  polyfence check [--explain|-v] -- <shell command>   evaluate a command (exit 2 on deny)
   polyfence check --tool read|write|edit --path <file>
   polyfence check --tool fetch --url <url>
-  polyfence test                                   run the tests in polyfence.yaml
-  polyfence trust [--revoke]                       let this project's policy use \`allow\`
-  polyfence compile codex|gemini [--out file]      print native static rules
-  polyfence log [-n 20] [--deny] [--json]          show the audit log
+                  [--json] [--cwd <dir>] [--agent <agent>] [--policy <file>]   with any check
+  polyfence test [--policy <file>]                 run the tests in polyfence.yaml
+  polyfence trust [--revoke] [--policy <file>]     let this project's policy use \`allow\`
+  polyfence compile codex|gemini [--out file] [--policy <file>]   print native static rules
+  polyfence log [-n 20] [--deny] [--outcome deny|ask|allow|defer] [--json] [--policy <file>]   show the audit log
   polyfence doctor                                 show what is wired up where
   polyfence presets [name]                         list built-in rules
   polyfence hook [agent]                           (called by agents) read a hook payload on stdin
+  polyfence --help, -h                             show this help
+  polyfence --version, -V                          print the version
 
 ${c.bold("Agents")}  claude, codex, gemini, antigravity (default: all)
 `;

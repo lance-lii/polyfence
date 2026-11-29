@@ -221,6 +221,20 @@ test('init + test + install + doctor + uninstall', () => {
   assert.ok(!fs.existsSync(path.join(dir, '.codex/rules/polyfence.rules')));
 });
 
+test('install: a settings file it cannot merge into is skipped and left as it was', () => {
+  const dir = project('extends: [recommended]\n');
+  const settings = path.join(dir, '.claude', 'settings.json');
+  fs.mkdirSync(path.dirname(settings), { recursive: true });
+  const text = JSON.stringify({ hooks: { PreToolUse: { matcher: 'Bash', hooks: [{ type: 'command', command: './lint.sh' }] } } });
+  fs.writeFileSync(settings, text);
+  const r = cli(['install', 'claude'], dir);
+  assert.equal(r.code, 0);
+  assert.match(r.out, /skipped .*"hooks\.PreToolUse" value that is not an array; refusing to overwrite it/);
+  assert.equal(fs.readFileSync(settings, 'utf8'), text);
+  assert.match(cli(['uninstall', 'claude'], dir).out, /ok +\.claude[\\/]settings\.json/);
+  assert.equal(fs.readFileSync(settings, 'utf8'), text);
+});
+
 test('install + doctor: with only a user-level policy, the hook goes into the project, not the config dir', () => {
   const dir = project();
   const user = path.join(dir, '.xdg', 'polyfence');
@@ -265,25 +279,62 @@ test('log: -n 0 prints nothing, and an -n that is not a non-negative integer is 
   }
 });
 
-test('the README CLI block lists the flags each command accepts', () => {
-  const readme = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../README.md'), 'utf8').replace(/\r\n/g, '\n');
-  const block = readme.split('\n## CLI\n')[1].split('```')[1];
-  // A line starting `polyfence <command>` begins that command's usage; indented lines continue it.
+test('log: skips lines that are not audit entries instead of crashing', () => {
+  const dir = project('extends: [recommended]\n');
+  const file = path.join(dir, '.polyfence', 'audit.jsonl');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const entry = (i: number) => JSON.stringify({ ts: `2026-11-29T00:00:0${i}.000Z`, agent: 'claude', tool: 'shell', rawTool: 'Bash', summary: `cmd ${i}`, outcome: 'deny', sent: 'deny', cwd: dir });
+  const junk = ['null', '{}', '42', '"text"', '[]', '{"ts":"2026-11-29T00:00:05.000Z","agent":"claude","outcome":"deny"}', '{"ts": '];
+  fs.writeFileSync(file, [entry(1), ...junk, entry(2)].join('\n') + '\n');
+
+  const r = cli(['log'], dir);
+  assert.deepEqual([r.code, r.err], [0, '']);
+  assert.deepEqual(r.out.trim().split('\n').map((l) => l.split(/\s+/).slice(-2).join(' ')), ['cmd 1', 'cmd 2']);
+  const json = cli(['log', '--json'], dir);
+  assert.deepEqual(json.out.trim().split('\n').map((l) => JSON.parse(l).summary), ['cmd 1', 'cmd 2']);
+});
+
+// The flags each command accepts, as cli.ts parses them. The README CLI block and --help both list them.
+const COMMAND_FLAGS: Record<string, string[]> = {
+  init: ['--preset', '--force'],
+  install: ['--scope', '--command', '--policy', '--dry-run'],
+  uninstall: ['--scope', '--policy', '--dry-run'],
+  check: ['--explain', '--tool', '--path', '--url', '--json', '--cwd', '--agent', '--policy'],
+  test: ['--policy'],
+  trust: ['--revoke', '--policy'],
+  compile: ['--out', '--policy'],
+  log: ['-n', '--deny', '--outcome', '--json', '--policy'],
+};
+
+/** Usage text per command. A line starting `polyfence <command>` begins that command's usage; indented lines continue it. */
+function usageByCommand(block: string): Record<string, string> {
   const usage: Record<string, string> = {};
   let command = '';
   for (const line of block.split('\n')) {
     if (line.startsWith('polyfence ')) command = line.split(' ')[1];
     if (command) usage[command] = (usage[command] ?? '') + ' ' + line;
   }
-  const flags: Record<string, string[]> = {
-    init: ['--preset', '--force'],
-    install: ['--scope', '--command', '--policy', '--dry-run'],
-    uninstall: ['--scope', '--policy', '--dry-run'],
-    check: ['--explain', '--tool', '--path', '--url', '--json', '--cwd', '--agent', '--policy'],
-    test: ['--policy'],
-    trust: ['--revoke', '--policy'],
-    compile: ['--out', '--policy'],
-    log: ['-n', '--deny', '--outcome', '--json', '--policy'],
-  };
-  for (const [cmd, list] of Object.entries(flags)) for (const f of list) assert.ok(usage[cmd]?.includes(` [${f}`) || usage[cmd]?.includes(` ${f} `), `${cmd} ${f}`);
+  return usage;
+}
+
+/** `flag` appears as a whole option (`[--out file]` lists `--out`, `[--outcome ...]` doesn't). */
+const lists = (text: string | undefined, flag: string) => new RegExp(`[\\s[|]${flag}(?=[\\s\\]|,]|$)`, 'm').test(text ?? '');
+
+test('the README CLI block lists the flags each command accepts', () => {
+  const readme = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../README.md'), 'utf8').replace(/\r\n/g, '\n');
+  const usage = usageByCommand(readme.split('\n## CLI\n')[1].split('```')[1]);
+  for (const [cmd, list] of Object.entries(COMMAND_FLAGS)) for (const f of list) assert.ok(lists(usage[cmd], f), `${cmd} ${f}`);
+});
+
+test('--help lists the flags each command accepts', () => {
+  const dir = project();
+  const help = cli(['--help'], dir).out;
+  for (const args of [['-h'], ['help'], []]) assert.equal(cli(args, dir).out, help, args.join(' '));
+  // Every usage line is indented by two spaces.
+  const usage = usageByCommand(help.replace(/^ {2}/gm, ''));
+  for (const [cmd, list] of Object.entries({ ...COMMAND_FLAGS, check: [...COMMAND_FLAGS.check, '-v'] })) {
+    for (const f of list) assert.ok(lists(usage[cmd], f), `${cmd} ${f}`);
+  }
+  for (const f of ['--help', '-h', '--version', '-V']) assert.ok(lists(help, f), f);
+  assert.equal(cli(['-V'], dir).out, cli(['--version'], dir).out);
 });
