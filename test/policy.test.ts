@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { buildPolicy, loadPolicy, PolicyError } from '../src/policy.js';
 import { PRESETS } from '../src/presets.js';
 import { runTests } from '../src/testing.js';
@@ -47,6 +48,10 @@ const bad: Array<[string, unknown, RegExp]> = [
   ['test without kind', { tests: [{ expect: 'deny' }] }, /exactly one of/],
   ['test without expect', { tests: [{ shell: 'ls' }] }, /expect is required/],
   ['version', { version: 2 }, /version: 1/],
+  ['misspelt rules', { rule: [{ match: { command: 'x' } }] }, /^unknown top-level key "rule": did you mean "rules"\? \(expected one of version, extends, disable, default, askFallback, audit, onError, rules, tests\)$/],
+  ['misspelt default', { defualt: 'deny' }, /^unknown top-level key "defualt": did you mean "default"\?/],
+  ['top-level key in the wrong case', { onerror: 'allow' }, /^unknown top-level key "onerror": did you mean "onError"\?/],
+  ['unrelated top-level key', { extends: ['recommended'], name: 'my policy' }, /^unknown top-level key "name" \(expected one of version, /],
 ];
 
 for (const [name, data, message] of bad) {
@@ -93,6 +98,18 @@ test('policy tests report rule mismatches', () => {
   assert.match(wrongRule.problem!, /expected rule something-else/);
   assert.ok(!wrongOutcome.ok);
   assert.equal(wrongOutcome.actual, 'deny');
+});
+
+test('the policies in the README, the init template and examples/ use only known top-level keys', () => {
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+  const readme = fs.readFileSync(path.join(root, 'README.md'), 'utf8').replace(/\r\n/g, '\n');
+  const blocks = [...readme.matchAll(/```yaml\n([\s\S]*?)```/g)].map((m) => m[1]).filter((b) => /^version: 1$/m.test(b));
+  assert.equal(blocks.length, 2);
+  const examples = fs.readdirSync(path.join(root, 'examples')).map((f) => fs.readFileSync(path.join(root, 'examples', f), 'utf8'));
+  for (const text of [...blocks, INIT_TEMPLATE, ...examples]) assert.doesNotThrow(() => build(parseYaml(text)), text.slice(0, 60));
+  // Every key the reference documents, together.
+  const keys = Object.keys(parseYaml(blocks[1]));
+  assert.deepEqual(keys, ['version', 'extends', 'disable', 'default', 'askFallback', 'audit', 'onError', 'rules', 'tests']);
 });
 
 test('the init template is a valid policy whose tests pass', () => {

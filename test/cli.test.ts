@@ -279,6 +279,67 @@ test('log: -n 0 prints nothing, and an -n that is not a non-negative integer is 
   }
 });
 
+test('log: --outcome must be deny, ask, allow or defer, written in lower case', () => {
+  const dir = project('extends: [recommended]\n');
+  const file = path.join(dir, '.polyfence', 'audit.jsonl');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const outcomes = ['deny', 'ask', 'allow', 'defer'];
+  const entry = (outcome: string, i: number) => JSON.stringify({ ts: `2026-11-29T00:00:0${i}.000Z`, agent: 'claude', tool: 'shell', rawTool: 'Bash', summary: `cmd ${i}`, outcome, sent: outcome, cwd: dir });
+  fs.writeFileSync(file, outcomes.map(entry).join('\n') + '\n');
+  const summaries = (r: { out: string }) => r.out.split('\n').filter(Boolean).map((l) => JSON.parse(l).summary);
+
+  outcomes.forEach((outcome, i) => {
+    assert.deepEqual(summaries(cli(['log', '--json', '--outcome', outcome], dir)), [`cmd ${i}`], outcome);
+    assert.deepEqual(summaries(cli(['log', '--json', `--outcome=${outcome}`], dir)), [`cmd ${i}`], outcome);
+  });
+  assert.deepEqual(summaries(cli(['log', '--json', '--deny'], dir)), ['cmd 0']);
+
+  const expected = '--outcome must be deny, ask, allow or defer';
+  const cases: Array<[string[], string]> = [
+    [['--outcome', 'DENY'], `${expected}, got "DENY" (did you mean "deny"?)`],
+    [['--outcome', 'Ask'], `${expected}, got "Ask" (did you mean "ask"?)`],
+    [['--outcome', 'denied'], `${expected}, got "denied"`],
+    [['--outcome='], `${expected}, got ""`],
+    [['--outcome'], expected],
+    [['-n', '0', '--outcome', 'DENY'], `${expected}, got "DENY" (did you mean "deny"?)`],
+  ];
+  for (const [args, message] of cases) {
+    for (const json of [[], ['--json']]) {
+      const r = cli(['log', ...json, ...args], dir);
+      assert.deepEqual([r.code, r.out, r.err], [1, '', `error: ${message}\n`], [...json, ...args].join(' '));
+    }
+  }
+});
+
+test('a misspelt top-level policy key is an error, not a policy without what it holds', () => {
+  const dir = project('extends: [recommended]\nrule:\n  - id: no-deploy\n    match: { command: "make deploy *" }\n    decision: deny\n');
+  const r = cli(['check', '--', 'make', 'deploy'], dir);
+  assert.deepEqual([r.code, r.out], [1, '']);
+  assert.match(r.err, /polyfence\.yaml: unknown top-level key "rule": did you mean "rules"\? \(expected one of version, extends, disable, default, askFallback, audit, onError, rules, tests\)\n$/);
+  // The hook fails closed, as it does for any policy error.
+  assert.equal(decision(cli(['hook', 'claude'], dir, bash('git status', dir))), 'deny');
+});
+
+test('hook: passwords in URLs, curl -u and --password stay out of the audit log but not out of the policy', () => {
+  const dir = project('extends: [recommended]\naudit: all\nrules:\n  - id: no-known-password\n    match: { commandLine: "hunter2" }\n    decision: deny\n');
+  const commands = [
+    ['curl -fsS -u admin:hunter2 https://api.example.com/v1', 'curl -fsS -u admin:[redacted] https://api.example.com/v1'],
+    ['git clone https://admin:hunter2@git.example.com/repo.git', 'git clone https://admin:[redacted]@git.example.com/repo.git'],
+    ['docker login --password hunter2 -u admin registry.example.com', 'docker login --password [redacted] -u admin registry.example.com'],
+  ];
+  // The rule sees the command as the agent sent it.
+  for (const [command] of commands) assert.equal(decision(cli(['hook', 'claude'], dir, bash(command, dir))), 'deny', command);
+  cli(['hook', 'claude'], dir, bash('docker run -u 1000:1000 node:20 npm test', dir));
+  cli(['hook', 'claude'], dir, JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'WebFetch', tool_input: { url: 'https://admin:hunter2@intranet.example.com/' }, cwd: dir }));
+  const log = fs.readFileSync(path.join(dir, '.polyfence', 'audit.jsonl'), 'utf8');
+  assert.ok(!log.includes('hunter2'), log);
+  const entries = log.trim().split('\n').map((l) => JSON.parse(l));
+  assert.deepEqual(
+    entries.map((e) => [e.summary, e.outcome]),
+    [...commands.map(([, logged]) => [logged, 'deny']), ['docker run -u 1000:1000 node:20 npm test', 'defer'], ['https://admin:[redacted]@intranet.example.com/', 'defer']],
+  );
+});
+
 test('log: skips lines that are not audit entries instead of crashing', () => {
   const dir = project('extends: [recommended]\n');
   const file = path.join(dir, '.polyfence', 'audit.jsonl');

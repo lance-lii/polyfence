@@ -40,3 +40,6 @@ Hardening before the first release:
 - `polyfence --help` lists every flag the commands accept, including `--policy`, `init --force`, `uninstall --dry-run`, `check --json`/`--cwd`/`--agent`/`-v`, `log --outcome`, `-h` and `-V`.
 - A file or directory whose name starts with two dots, such as `..data`, counts as inside the workspace: `outsideWorkspace` no longer flags writes to it, and relative path patterns can match it.
 - `polyfence log` skips a line that is valid JSON but not an audit entry, such as `null` or `{}`, instead of crashing.
+- `polyfence log --outcome` takes only `deny`, `ask`, `allow` or `defer`. Any other value (`DENY` gets a hint) or a missing value is an error, instead of printing no entries or an unfiltered log.
+- An unknown top-level key in a policy, such as `rule:` or `defualt:`, is an error that names the key, suggests the nearest valid one and lists the rest, instead of being ignored along with what it held.
+- The audit log also redacts URL passwords (`https://user:[redacted]@host`), curl's `-u`/`--user` and `-U`/`--proxy-user` passwords, and the value of `--password`-style flags given with a space or `=`. The user name is kept, and policy rules still see the command as sent.
