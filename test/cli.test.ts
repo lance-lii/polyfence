@@ -221,6 +221,19 @@ test('init + test + install + doctor + uninstall', () => {
   assert.ok(!fs.existsSync(path.join(dir, '.codex/rules/polyfence.rules')));
 });
 
+test('install + doctor: with only a user-level policy, the hook goes into the project, not the config dir', () => {
+  const dir = project();
+  const user = path.join(dir, '.xdg', 'polyfence');
+  fs.mkdirSync(user, { recursive: true });
+  fs.writeFileSync(path.join(user, 'polyfence.yaml'), 'extends: [recommended]\n');
+  assert.equal(cli(['install', 'claude'], dir).code, 0);
+  assert.ok(fs.existsSync(path.join(dir, '.claude/settings.json')));
+  assert.ok(!fs.existsSync(path.join(user, '.claude')));
+  assert.match(cli(['doctor'], dir).out, /claude\s+hook installed \(project/);
+  assert.equal(cli(['uninstall', 'claude'], dir).code, 0);
+  assert.doesNotMatch(fs.readFileSync(path.join(dir, '.claude/settings.json'), 'utf8'), /polyfence/);
+});
+
 test('test: failing expectations exit 1', () => {
   const dir = project('extends: [recommended]\ntests:\n  - shell: git status\n    expect: deny\n');
   const r = cli(['test'], dir);

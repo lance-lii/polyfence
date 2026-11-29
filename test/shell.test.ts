@@ -10,6 +10,17 @@ test('splits on control operators', () => {
   assert.deepEqual(texts('(cd x; make)'), ['cd x', 'make']);
 });
 
+test('arithmetic runs nothing, but a substitution inside it does', () => {
+  assert.deepEqual(texts('echo $((1 + 2)) $((echo hi))'), ['echo $((1 + 2)) $((echo hi))']);
+  assert.deepEqual(texts('echo $(( $(rm -rf ~) + 1 ))'), ['echo $(( $(rm -rf ~) + 1 ))', 'rm -rf ~']);
+  assert.deepEqual(texts('x=$(( `git push -f` ))'), ['git push -f']);
+  assert.deepEqual(texts('x=$(( $(( $(make) )) ))'), ['make']);
+  // The inner `(` does not close at the end: a command substitution that starts with a subshell.
+  assert.deepEqual(texts('echo $((rm -rf ~) )').slice(1), ['rm -rf ~']);
+  assert.deepEqual(texts('echo $((rm -rf ~)&&(true))').slice(1), ['rm -rf ~', 'true']);
+  assert.deepEqual(texts('cat <<EOF\n$(( $(git push -f) ))\nEOF'), ['cat', 'git push -f']);
+});
+
 test('removes quotes and handles escapes', () => {
   assert.deepEqual(texts(`git commit -m 'hello world'`), ['git commit -m hello world']);
   assert.deepEqual(texts(`echo "a \\"b\\" c"`), ['echo a "b" c']);

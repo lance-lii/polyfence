@@ -5635,7 +5635,7 @@ function tokenize(src, nested) {
     endWord(), (words.length || redirects.length || inputRedirects.length) && segs.push({ words, redirects, inputRedirects, stdin }), words = [], redirects = [], inputRedirects = [], stdin = [], pending = null;
   }, substitution = (start) => {
     let [inner, next] = readParen(src, start);
-    return inner.startsWith("(") || nested.push(inner), next;
+    return pushSubstitution(inner, nested), next;
   };
   for (; i < n; ) {
     let c2 = src[i];
@@ -5860,12 +5860,15 @@ function skipHeredocs(src, start, docs) {
   }
   return Math.min(i, src.length);
 }
+function pushSubstitution(inner, nested) {
+  inner.startsWith("(") && readParen(inner, 0)[1] === inner.length ? bodySubstitutions(inner, nested) : nested.push(inner);
+}
 function bodySubstitutions(body, nested) {
   for (let i = 0; i < body.length; i++)
     if (body[i] === "\\") i++;
     else if (body[i] === "$" && body[i + 1] === "(") {
       let [inner, next] = readParen(body, i + 1);
-      inner.startsWith("(") || nested.push(inner), i = next - 1;
+      pushSubstitution(inner, nested), i = next - 1;
     } else if (body[i] === "`") {
       let [inner, next] = readBacktick(body, i);
       nested.push(inner), i = next - 1;
@@ -7421,7 +7424,7 @@ function onPath(bin) {
 function cmdInstall(args, remove) {
   let agents = parseAgents(args.positional.slice(1)), scope = flag(args, "scope") ?? "project";
   scope !== "project" && scope !== "user" && fail("--scope must be project or user");
-  let dryRun = !!args.flags["dry-run"], policy = loadOrFail(process.cwd(), flag(args, "policy")), root = policy.source && scope === "project" ? import_node_path8.default.dirname(policy.source) : process.cwd(), command = flag(args, "command") ?? "polyfence hook";
+  let dryRun = !!args.flags["dry-run"], policy = loadOrFail(process.cwd(), flag(args, "policy")), root = policy.source && scope === "project" ? policy.root : process.cwd(), command = flag(args, "command") ?? "polyfence hook";
   console.log(`${remove ? "Removing" : "Installing"} polyfence (${scope} scope) for ${agents.join(", ")}
 `);
   for (let agent of agents)
@@ -7530,7 +7533,7 @@ function cmdDoctor() {
     console.log(`${c.red("\u2717")} policy: ${err.message}`);
   }
   console.log(`${onPath("polyfence") ? c.green("\u2713") : c.yellow("!")} polyfence on PATH${onPath("polyfence") ? "" : " (agents cannot run the hook; npm i -g polyfence)"}`);
-  let root = policy?.source ? import_node_path8.default.dirname(policy.source) : cwd, bins = { claude: "claude", codex: "codex", gemini: "gemini", antigravity: "agy" };
+  let root = policy?.root ?? cwd, bins = { claude: "claude", codex: "codex", gemini: "gemini", antigravity: "agy" };
   console.log("");
   for (let agent of AGENTS) {
     let project = isInstalled(agent, "project", root), user = isInstalled(agent, "user", root), wired = project || user, where = [project && "project", user && "user"].filter(Boolean).join(" + "), bin = onPath(bins[agent]) ? "" : c.dim(` (${bins[agent]} not found on PATH)`);

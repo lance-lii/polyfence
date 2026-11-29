@@ -146,7 +146,8 @@ function cmdInstall(args: Args, remove: boolean): void {
   if (scope !== 'project' && scope !== 'user') fail('--scope must be project or user');
   const dryRun = Boolean(args.flags['dry-run']);
   const policy = loadOrFail(process.cwd(), flag(args, 'policy'));
-  const root = policy.source && scope === 'project' ? path.dirname(policy.source) : process.cwd();
+  // The policy's workspace, not the directory of its file: a user-level policy lives in ~/.config/polyfence.
+  const root = policy.source && scope === 'project' ? policy.root : process.cwd();
   const command = flag(args, 'command') ?? 'polyfence hook';
 
   console.log(`${remove ? 'Removing' : 'Installing'} polyfence (${scope} scope) for ${agents.join(', ')}\n`);
@@ -298,7 +299,7 @@ function cmdDoctor(): void {
     console.log(`${c.red('✗')} policy: ${(err as Error).message}`);
   }
   console.log(`${onPath('polyfence') ? c.green('✓') : c.yellow('!')} polyfence on PATH${onPath('polyfence') ? '' : ' (agents cannot run the hook; npm i -g polyfence)'}`);
-  const root = policy?.source ? path.dirname(policy.source) : cwd;
+  const root = policy?.root ?? cwd;
   const bins: Record<AgentName, string> = { claude: 'claude', codex: 'codex', gemini: 'gemini', antigravity: 'agy' };
   console.log('');
   for (const agent of AGENTS) {

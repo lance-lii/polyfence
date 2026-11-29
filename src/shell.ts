@@ -118,7 +118,7 @@ function tokenize(src: string, nested: string[]): RawSeg[] {
   };
   const substitution = (start: number): number => {
     const [inner, next] = readParen(src, start);
-    if (!inner.startsWith('(')) nested.push(inner); // `$((...))` is arithmetic
+    pushSubstitution(inner, nested);
     return next;
   };
 
@@ -442,13 +442,23 @@ function skipHeredocs(src: string, start: number, docs: Heredoc[]): number {
   return Math.min(i, src.length);
 }
 
-/** `$(...)` and backticks in an unquoted heredoc body run while the shell expands it. */
+/**
+ * The body of a `$(...)`. `$((...))` is arithmetic, but a `$(...)` or backtick inside it still
+ * runs. Like bash, it is arithmetic only when the inner `(` closes right at the end:
+ * `$((cmd) )` and `$((cmd)&&(cmd))` are command substitutions that start with a subshell.
+ */
+function pushSubstitution(inner: string, nested: string[]): void {
+  if (inner.startsWith('(') && readParen(inner, 0)[1] === inner.length) bodySubstitutions(inner, nested);
+  else nested.push(inner);
+}
+
+/** `$(...)` and backticks in an unquoted heredoc body (or in arithmetic) run while the shell expands it. */
 function bodySubstitutions(body: string, nested: string[]): void {
   for (let i = 0; i < body.length; i++) {
     if (body[i] === '\\') i++;
     else if (body[i] === '$' && body[i + 1] === '(') {
       const [inner, next] = readParen(body, i + 1);
-      if (!inner.startsWith('(')) nested.push(inner); // `$((...))` is arithmetic
+      pushSubstitution(inner, nested);
       i = next - 1;
     } else if (body[i] === '`') {
       const [inner, next] = readBacktick(body, i);
